@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Mic, MicOff, X, Send, Volume2, VolumeX } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Mic, MicOff, X, Send, Volume2, VolumeX, ArrowRight } from 'lucide-react';
 import { CLONE_COMMANDS, PROFILE, FEATURED_PROJECTS, SKILL_MAPPINGS } from '../data/portfolioData';
 import { usePortfolio } from '../context/PortfolioContext';
-import { HeroWaveCanvas } from './HeroWaveCanvas';
 
 interface CloneTerminalProps {
   mode: 'overlay' | 'hero';
@@ -77,8 +77,9 @@ function getCloneAnswer(query: string): string {
 }
 
 export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
-  const { setCloneOpen, playClick } = usePortfolio();
+  const { setCloneOpen, setResumeOpen, setDeckOpen, soundOn, toggleSound, playClick } = usePortfolio();
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, tx: 0, ty: 0 });
   const [status, setStatus] = useState<'IDLE' | 'THINKING' | 'SPEAKING'>('SPEAKING');
   const [fullText, setFullText] = useState(
     `Clone loaded. Weights synced. Context window primed. I'm ${PROFILE.shortName}'s AI variant. Ask away.`
@@ -264,21 +265,47 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const wrapperClass =
     mode === 'overlay'
-      ? 'fixed inset-0 lg:left-[252px] z-50 flex flex-col justify-between bg-[#08090A]'
-      : 'absolute inset-0 z-20 flex flex-col justify-between bg-[#08090A]';
+      ? 'fixed inset-0 lg:left-[252px] z-50 flex flex-col justify-between bg-black'
+      : 'absolute inset-0 z-20 flex flex-col justify-between bg-black';
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    setTilt({
+      rx: -ny * 12,
+      ry: nx * 16,
+      tx: nx * 12,
+      ty: ny * 8,
+    });
+  };
 
   return (
-    <div className={wrapperClass} role="dialog" aria-label="Talk to Sneha's AI clone">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <HeroWaveCanvas intense />
-      </div>
-
-      {/* Subtle top spacer for hero/global bar alignment */}
-      <div className="relative z-10 flex items-center justify-between px-6 pt-6 lg:px-10">
+    <div
+      className={`${wrapperClass} animate-fade-in-up`}
+      role="dialog"
+      aria-label="Talk to Sneha's AI clone"
+      onPointerMove={handlePointerMove}
+      onPointerLeave={() => setTilt({ rx: 0, ry: 0, tx: 0, ty: 0 })}
+    >
+      {/* Persistent Top Utility Bar matching brandon.wtf */}
+      <div className="relative z-10 flex items-center justify-between px-5 pt-5 sm:px-8 sm:pt-7">
         <div className="flex items-center gap-4">
-          <div className="font-mono text-[11px] tracking-[0.12em] text-zinc-400">
-            [ CLONE SESSION · {import.meta.env.VITE_GEMINI_API_KEY ? 'GEMINI LIVE' : 'LOCAL MODEL'} ]
-          </div>
+          {/* Top-left [ SOUND ON / OFF ] strictly controls background ambient sound */}
+          <button
+            type="button"
+            onClick={() => {
+              playClick(500);
+              toggleSound();
+            }}
+            aria-pressed={soundOn}
+            className="font-mono text-[11px] tracking-[0.12em] text-zinc-300 transition-colors hover:text-white"
+          >
+            [ {soundOn ? 'SOUND OFF' : 'SOUND ON'} ]
+          </button>
+
+          {/* Subtle separate clone voice mute icon */}
           <button
             type="button"
             onClick={() => {
@@ -290,36 +317,71 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
                 return next;
               });
             }}
-            className="inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.1em] text-zinc-300 transition-colors hover:text-white"
+            aria-label={voiceEnabled ? 'Mute clone voice' : 'Unmute clone voice'}
+            title={voiceEnabled ? 'Mute clone voice' : 'Unmute clone voice'}
+            className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.1em] text-zinc-500 transition-colors hover:text-white"
           >
             {voiceEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5 text-zinc-500" />}
-            <span>[ {voiceEnabled ? 'VOICE ON' : 'VOICE OFF'} ]</span>
+            <span className="hidden sm:inline">{voiceEnabled ? 'VOICE' : 'MUTED'}</span>
           </button>
+
+          <span className="hidden font-mono text-[10px] tracking-[0.12em] text-zinc-500 md:inline">
+            {import.meta.env.VITE_GEMINI_API_KEY ? 'GEMINI LIVE' : 'LOCAL MODEL'}
+          </span>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            playClick(420);
-            setCloneOpen(false);
-          }}
-          className="font-mono text-[11px] tracking-[0.12em] text-zinc-400 transition-colors hover:text-white"
-        >
-          [ CLOSE ]
-        </button>
+
+        <div className="flex items-center gap-4 sm:gap-6">
+          <button
+            type="button"
+            onClick={() => {
+              playClick(540);
+              setResumeOpen(true);
+            }}
+            className="hidden sm:inline font-mono text-[11px] tracking-[0.1em] text-zinc-300 underline decoration-white/30 underline-offset-4 transition-colors hover:text-white hover:decoration-white"
+          >
+            RESUME
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playClick(560);
+              setDeckOpen(true);
+            }}
+            className="hidden sm:inline font-mono text-[11px] tracking-[0.1em] text-zinc-300 underline decoration-white/30 underline-offset-4 transition-colors hover:text-white hover:decoration-white"
+          >
+            DECK
+          </button>
+          <Link
+            to="/contact"
+            onClick={() => {
+              playClick(620);
+              setCloneOpen(false);
+            }}
+            className="inline-flex items-center gap-2 bg-white px-4 py-2 font-mono text-[11px] font-medium tracking-[0.1em] text-[#0A0B0D] transition-colors hover:bg-zinc-200"
+          >
+            <span>GET IN TOUCH</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
       </div>
 
-      {/* Center Iridescent 3D Sculpted AI Head */}
+      {/* Center Iridescent 3D Sculpted AI Head (pointer-tracking 3D tilt + pure black backdrop) */}
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-4">
-        <div className="relative flex items-center justify-center">
-          <div
-            className="pointer-events-none absolute h-[280px] w-[280px] rounded-full bg-gradient-to-tr from-cyan-500/15 via-violet-500/10 to-emerald-400/15 blur-3xl sm:h-[360px] sm:w-[360px]"
-            aria-hidden="true"
-          />
+        <div
+          className="relative flex items-center justify-center transition-transform duration-200 ease-out"
+          style={{
+            transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translate3d(${tilt.tx}px, ${tilt.ty}px, 0)`,
+          }}
+        >
           <img
             src="/clone-head.png"
             alt="Sneha Tyagi iridescent 3D AI clone head"
-            className={`relative h-[260px] w-[260px] select-none object-contain mix-blend-lighten transition-transform duration-500 sm:h-[360px] sm:w-[360px] lg:h-[420px] lg:w-[420px] ${
-              status === 'SPEAKING' ? 'animate-float scale-[1.03]' : 'animate-float opacity-95'
+            className={`relative h-[260px] w-[260px] select-none object-contain mix-blend-lighten transition-all duration-300 sm:h-[360px] sm:w-[360px] lg:h-[420px] lg:w-[420px] ${
+              status === 'SPEAKING'
+                ? 'scale-[1.03] drop-shadow-[0_0_28px_rgba(34,211,238,0.18)]'
+                : status === 'THINKING'
+                ? 'scale-[0.99] opacity-85'
+                : 'opacity-95'
             }`}
           />
         </div>
@@ -340,7 +402,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       </div>
 
       {/* Bottom Terminal Bar */}
-      <div className="relative z-10 border-t border-white/10 bg-[#08090A]/80 px-6 py-6 backdrop-blur-md lg:px-10">
+      <div className="relative z-10 border-t border-white/10 bg-black px-6 py-6 lg:px-10">
         <div className="mx-auto flex max-w-6xl flex-col gap-5 md:flex-row md:items-center md:justify-between">
           {/* Output Area */}
           <div className="flex-1 md:pr-8">
