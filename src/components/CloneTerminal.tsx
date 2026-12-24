@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Mic, MicOff, X, Send } from 'lucide-react';
-import { CLONE_COMMANDS, PROFILE } from '../data/portfolioData';
+import { Mic, MicOff, X, Send, Volume2, VolumeX } from 'lucide-react';
+import { CLONE_COMMANDS, PROFILE, FEATURED_PROJECTS, SKILL_MAPPINGS } from '../data/portfolioData';
 import { usePortfolio } from '../context/PortfolioContext';
 import { HeroWaveCanvas } from './HeroWaveCanvas';
 
@@ -77,7 +77,8 @@ function getCloneAnswer(query: string): string {
 }
 
 export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
-  const { setCloneOpen, soundOn, playClick } = usePortfolio();
+  const { setCloneOpen, playClick } = usePortfolio();
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [status, setStatus] = useState<'IDLE' | 'THINKING' | 'SPEAKING'>('SPEAKING');
   const [fullText, setFullText] = useState(
     `Clone loaded. Weights synced. Context window primed. I'm ${PROFILE.shortName}'s AI variant. Ask away.`
@@ -87,19 +88,33 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const [listening, setListening] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      voicesRef.current = window.speechSynthesis.getVoices();
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
 
   const speak = useCallback(
     (text: string) => {
-      if (!soundOn || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       try {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(text);
-        const voices = window.speechSynthesis.getVoices();
+        const voices = voicesRef.current.length ? voicesRef.current : window.speechSynthesis.getVoices();
         const femaleVoice =
-          voices.find((v) =>
-            /neerja|aria|jenny|zira|samantha|victoria|karen|tessa|moira|female|google us english|google uk english female/i.test(
-              `${v.name} ${v.lang}`
-            ) && /^en/i.test(v.lang)
+          voices.find(
+            (v) =>
+              /neerja|aria|jenny|zira|samantha|victoria|karen|tessa|moira|female|google us english|google uk english female/i.test(
+                `${v.name} ${v.lang}`
+              ) && /^en/i.test(v.lang)
           ) || voices.find((v) => /^en/i.test(v.lang));
         if (femaleVoice) {
           utter.voice = femaleVoice;
@@ -112,7 +127,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         // ignore speech synthesis restrictions
       }
     },
-    [soundOn]
+    [voiceEnabled]
   );
 
   // Typewriter animation
@@ -125,7 +140,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       if (idx >= fullText.length) {
         setDisplayedText(fullText);
         if (timerRef.current) window.clearInterval(timerRef.current);
-        if (!soundOn) setStatus('IDLE');
+        if (!voiceEnabled) setStatus('IDLE');
       } else {
         setDisplayedText(fullText.slice(0, idx));
       }
@@ -133,32 +148,69 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current);
     };
-  }, [fullText, soundOn]);
+  }, [fullText, voiceEnabled]);
 
   useEffect(() => {
     inputRef.current?.focus();
+    speak(
+      `Clone loaded. Weights synced. Context window primed. I'm ${PROFILE.shortName}'s AI variant. Ask away.`
+    );
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
     };
+  }, [speak]);
+
+  const askGemini = useCallback(async (query: string): Promise<string | null> => {
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
+    if (!apiKey) return null;
+    try {
+      const systemContext = [
+        `You are Tyagi, the friendly, witty, technically sharp female AI clone of ${PROFILE.name} (${PROFILE.titleLine}).`,
+        `Location: ${PROFILE.location}. Email: ${PROFILE.email}. Availability: ${PROFILE.availability}`,
+        `Story: Started in 11th on PCB medical track, taught herself CBSE Math in 2 months in 12th to become PCMB, entered CS & AI Engineering at IILM University. Lead of WiDS (Stanford-affiliated) and Events & Management Lead for GDG Chapter IILM University (2025-26), where she led HackO'Clock 2.0 (after organizing HackO'Clock 1.0).`,
+        `Flagship projects: ${FEATURED_PROJECTS.map((p) => `${p.title} (${p.subtitle})`).join('; ')}.`,
+        `Other work: voice_engine (startup voice calling agent using Vector Databases, LLM observability, and fallback agent routing), UncertaCat (collaborative cataract screening + uncertainty UDA), AQI Intelligence System (satellite downscaling).`,
+        `Skills: ${SKILL_MAPPINGS.map((s) => `${s.category}: ${s.skills.join(', ')}`).join(' | ')}.`,
+        `Engineering ethos: fundamentals first before calling LLM APIs to save tokens; serious about end-to-end rigor, playful about the vibe.`,
+        `2-year goal: shipping compliant, explainable AI inside a global fintech/financial engineering team, ideally in Europe (Italy).`,
+        `Reply concisely in 2-3 punchy, natural spoken sentences (no markdown bullets or asterisks).`,
+      ].join('\n');
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: `${systemContext}\n\nUser asks: ${query}` }] }],
+          }),
+        }
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      return typeof text === 'string' && text.trim() ? text.trim() : null;
+    } catch {
+      return null;
+    }
   }, []);
 
   const askClone = useCallback(
-    (query: string) => {
+    async (query: string) => {
       const cleaned = query.trim();
       if (!cleaned) return;
       playClick(620);
       setInput('');
       setStatus('THINKING');
-      const answer = getCloneAnswer(cleaned);
-      window.setTimeout(() => {
-        setStatus('SPEAKING');
-        setFullText(answer);
-        speak(answer);
-      }, 260);
+      const geminiReply = await askGemini(cleaned);
+      const answer = geminiReply || getCloneAnswer(cleaned);
+      setStatus('SPEAKING');
+      setFullText(answer);
+      speak(answer);
     },
-    [playClick, speak]
+    [playClick, speak, askGemini]
   );
 
   const toggleMic = () => {
@@ -223,8 +275,26 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
       {/* Subtle top spacer for hero/global bar alignment */}
       <div className="relative z-10 flex items-center justify-between px-6 pt-6 lg:px-10">
-        <div className="font-mono text-[11px] tracking-[0.12em] text-zinc-400">
-          [ CLONE SESSION · LOCAL MODEL ]
+        <div className="flex items-center gap-4">
+          <div className="font-mono text-[11px] tracking-[0.12em] text-zinc-400">
+            [ CLONE SESSION · {import.meta.env.VITE_GEMINI_API_KEY ? 'GEMINI LIVE' : 'LOCAL MODEL'} ]
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setVoiceEnabled((prev) => {
+                const next = !prev;
+                if (!next && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                }
+                return next;
+              });
+            }}
+            className="inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.1em] text-zinc-300 transition-colors hover:text-white"
+          >
+            {voiceEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5 text-zinc-500" />}
+            <span>[ {voiceEnabled ? 'VOICE ON' : 'VOICE OFF'} ]</span>
+          </button>
         </div>
         <button
           type="button"
