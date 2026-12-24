@@ -205,58 +205,98 @@ export const HomePage: React.FC = () => {
         {/* Full-width flagship cards */}
         <div className="space-y-12 sm:space-y-16">
           {fullProjects.map((project) => (
-            <Link
-              key={project.slug}
-              to={`/case-study/${project.slug}`}
-              onClick={() => playClick(560)}
-              className="group block"
-            >
-              <div className="overflow-hidden rounded-xl transition-transform duration-300 group-hover:scale-[1.006]">
-                <ProjectCardVisual type={project.visualType} />
-              </div>
+            <div key={project.slug} className="group">
+              <Link
+                to={`/case-study/${project.slug}`}
+                onClick={() => playClick(560)}
+                className="block"
+              >
+                <div className="overflow-hidden rounded-xl transition-transform duration-300 group-hover:scale-[1.006]">
+                  <ProjectCardVisual type={project.visualType} />
+                </div>
+              </Link>
               <div className="mt-4 flex flex-col justify-between gap-2 sm:flex-row sm:items-baseline">
                 <div className="flex flex-wrap items-baseline gap-2.5">
-                  <span className="text-[17px] font-medium tracking-[-0.015em] text-[var(--text-primary)] underline-offset-4 group-hover:underline">
+                  <Link
+                    to={`/case-study/${project.slug}`}
+                    className="text-[17px] font-medium tracking-[-0.015em] text-[var(--text-primary)] underline-offset-4 hover:underline"
+                  >
                     {project.title}
-                  </span>
+                  </Link>
                   <span className="text-[15px] text-[var(--text-secondary)]">
                     {project.subtitle}
                   </span>
                 </div>
-                <span className="shrink-0 font-mono text-[11.5px] text-[var(--text-muted)]">
-                  {project.role} · {project.year}
-                </span>
+                <div className="flex shrink-0 flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--text-muted)]">
+                  {project.externalUrl && (
+                    <a
+                      href={project.externalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--text-primary)] underline underline-offset-4 hover:text-blue-400"
+                    >
+                      LIVE <ArrowUpRight className="h-3 w-3" />
+                    </a>
+                  )}
+                  {project.repoUrl && (
+                    <a
+                      href={project.repoUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--text-secondary)] underline underline-offset-4 hover:text-[var(--text-primary)]"
+                    >
+                      GITHUB <ArrowUpRight className="h-3 w-3" />
+                    </a>
+                  )}
+                  <span>
+                    {project.role} · {project.year}
+                  </span>
+                </div>
               </div>
-            </Link>
+            </div>
           ))}
         </div>
 
         {/* Two half-width side-by-side cards */}
         <div className="mt-14 grid grid-cols-1 gap-8 md:grid-cols-2">
           {halfProjects.map((project) => (
-            <Link
-              key={project.slug}
-              to={`/case-study/${project.slug}`}
-              onClick={() => playClick(560)}
-              className="group block"
-            >
-              <div className="overflow-hidden rounded-xl transition-transform duration-300 group-hover:scale-[1.01]">
-                <ProjectCardVisual type={project.visualType} />
-              </div>
-              <div className="mt-4 flex flex-col justify-between gap-1.5 sm:flex-row sm:items-baseline">
+            <div key={project.slug} className="group">
+              <Link
+                to={`/case-study/${project.slug}`}
+                onClick={() => playClick(560)}
+                className="block"
+              >
+                <div className="overflow-hidden rounded-xl transition-transform duration-300 group-hover:scale-[1.01]">
+                  <ProjectCardVisual type={project.visualType} />
+                </div>
+              </Link>
+              <div className="mt-4 flex flex-col justify-between gap-2 sm:flex-row sm:items-baseline">
                 <div>
-                  <span className="text-[16px] font-medium tracking-[-0.015em] text-[var(--text-primary)] underline-offset-4 group-hover:underline">
+                  <Link
+                    to={`/case-study/${project.slug}`}
+                    className="text-[16px] font-medium tracking-[-0.015em] text-[var(--text-primary)] underline-offset-4 hover:underline"
+                  >
                     {project.title}
-                  </span>
+                  </Link>
                   <p className="mt-0.5 text-[14px] text-[var(--text-secondary)]">
                     {project.subtitle}
                   </p>
                 </div>
-                <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
-                  {project.year}
-                </span>
+                <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-[var(--text-muted)]">
+                  {project.repoUrl && (
+                    <a
+                      href={project.repoUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--text-secondary)] underline underline-offset-4 hover:text-[var(--text-primary)]"
+                    >
+                      GITHUB <ArrowUpRight className="h-3 w-3" />
+                    </a>
+                  )}
+                  <span>{project.year}</span>
+                </div>
               </div>
-            </Link>
+            </div>
           ))}
         </div>
       </section>

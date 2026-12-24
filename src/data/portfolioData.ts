@@ -97,6 +97,7 @@ export const PROFILE = {
 };
 
 export const WORKED_WITH = [
+  'Git & GitHub',
   'WiDS Stanford-Affiliated',
   'GDG IILM University',
   'AWS EC2 · k3s',
@@ -104,6 +105,7 @@ export const WORKED_WITH = [
   'FastAPI',
   'Docker',
   'MCP Servers',
+  'Token Optimization',
   'WebRTC',
   'RAG Systems',
   'Multi-Agent AI',
@@ -113,6 +115,78 @@ export const WORKED_WITH = [
   'TypeScript',
   'scikit-learn',
   'C++',
+];
+
+export interface SkillMapping {
+  category: string;
+  skills: string[];
+  projects: { label: string; to?: string; url?: string }[];
+}
+
+export const SKILL_MAPPINGS: SkillMapping[] = [
+  {
+    category: 'Version Control, CI/CD & Collaboration',
+    skills: ['Git', 'GitHub', 'GitHub Actions CI', 'Branch Workflows', 'Code Review'],
+    projects: [
+      { label: 'DocuQuery', to: '/case-study/docuquery' },
+      { label: 'code-red', to: '/case-study/code-red' },
+      { label: 'Guava', to: '/case-study/guava' },
+      { label: 'UncertaCat', url: 'https://github.com/Snehatyagi2/UncertaCat-Modules' },
+    ],
+  },
+  {
+    category: 'LLMs, RAG, Vector DBs & Cost Engineering',
+    skills: [
+      'RAG Pipelines',
+      'Vector Databases (Qdrant / pgvector / Chroma)',
+      'LLM Orchestration',
+      'Token Cost Profiling',
+      'Semantic / Prompt Caching',
+      'BPE Counting (tiktoken)',
+      'Page-Cited Retrieval',
+      'Hallucination Mitigation',
+      'LLM Observability & Tracing',
+    ],
+    projects: [
+      { label: 'DocuQuery', to: '/case-study/docuquery' },
+      { label: 'Guava', to: '/case-study/guava' },
+      { label: 'voice_engine', url: 'https://github.com/Snehatyagi2/voice_engine' },
+    ],
+  },
+  {
+    category: 'Multi-Agent Systems & MCP',
+    skills: ['Multi-Agent Orchestration', 'MCP (JSON-RPC 2.0)', 'AST Slicing', 'RepoGraph PageRank', '3-Tier Model Routing', 'Verification Loops'],
+    projects: [
+      { label: 'code-red', to: '/case-study/code-red' },
+      { label: 'Guava', to: '/case-study/guava' },
+    ],
+  },
+  {
+    category: 'Voice AI, Audio Forensics & DSP',
+    skills: ['Real-Time Voice Agents', 'WebRTC', 'STT/TTS Pipelines', 'HOS Bicoherence', 'LFCC Vocoder Ripple', 'Spectral DSP', 'SNR / Noise Gating'],
+    projects: [
+      { label: 'AudioTruth', to: '/case-study/audiotruth' },
+      { label: 'voice_engine', url: 'https://github.com/Snehatyagi2/voice_engine' },
+    ],
+  },
+  {
+    category: 'Computer Vision, Geospatial & Applied ML',
+    skills: ['PyTorch', 'scikit-learn', 'Uncertainty Quantification', 'Domain Adaptation (UDA)', 'Satellite Downscaling', 'Random Forest', 'GradientBoosting'],
+    projects: [
+      { label: 'UncertaCat', url: 'https://github.com/Snehatyagi2/UncertaCat-Modules' },
+      { label: 'AQI Intelligence', url: 'https://github.com/Snehatyagi2/Downscaling_of_satellitedata_for_aqi' },
+      { label: 'Financial Risk', url: 'https://github.com/Snehatyagi2/customer-financial-risk-analysis1' },
+    ],
+  },
+  {
+    category: 'Backend, Cloud, Databases & Languages',
+    skills: ['Python', 'FastAPI', 'TypeScript', 'C++', 'SQL / PostgreSQL / MySQL', 'Redis / Async Queues', 'Docker', 'AWS EC2', 'Kubernetes (k3s)', 'Vercel', 'REST APIs'],
+    projects: [
+      { label: 'DocuQuery', to: '/case-study/docuquery' },
+      { label: 'AudioTruth', url: 'https://audiotruth.vercel.app' },
+      { label: 'LeetCode C++', url: 'https://github.com/Snehatyagi2/Leetcode_c-' },
+    ],
+  },
 ];
 
 export const FEATURED_PROJECTS: ProjectItem[] = [
@@ -312,7 +386,7 @@ export const FEATURED_PROJECTS: ProjectItem[] = [
 export const EARLIER_WORK: EarlierWorkItem[] = [
   {
     company: 'AI Solutions Startup',
-    description: 'Building real-time voice agent server & web frontend (voice_engine)',
+    description: 'Building real-time voice calling agent (voice_engine) with vector DBs, LLM observability & fallback agent routing',
     year: '2026',
     url: 'https://github.com/Snehatyagi2/voice_engine',
   },
@@ -383,13 +457,13 @@ export const LAB_ITEMS: LabItem[] = [
     title: 'voice_engine',
     category: 'VOICE AI',
     year: '2026',
-    description: 'Real-time Python voice agent server and frontend built alongside AI startup work.',
+    description: 'Real-time Python voice calling agent server with vector DB retrieval, LLM observability, and fallback agent routing.',
     status: 'LIVE',
     featured: true,
     href: 'https://github.com/Snehatyagi2/voice_engine',
     palette: ['#0f172a', '#3b82f6', '#22d3ee'],
-    tech: ['Python', 'app_server.py', 'Frontend', 'Voice AI'],
-    notes: 'Core server + frontend scaffolding powering conversational voice agent iterations.',
+    tech: ['Python', 'Vector Databases', 'LLM Observability', 'Fallback Agents', 'app_server.py', 'Voice AI'],
+    notes: 'Core server + frontend scaffolding powering real-time conversational calling agents backed by vector database retrieval, LLM observability, and resilient fallback agent routing.',
   },
   {
     id: 'uncertacat',

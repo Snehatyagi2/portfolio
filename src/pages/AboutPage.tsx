@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
-import { PROFILE, WORKED_WITH } from '../data/portfolioData';
+import { ArrowRight, ArrowUpRight } from 'lucide-react';
+import { PROFILE, SKILL_MAPPINGS } from '../data/portfolioData';
 import { usePortfolio } from '../context/PortfolioContext';
 import { FloatingCloneDock } from '../components/FloatingCloneDock';
 
@@ -70,17 +70,53 @@ export const AboutPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Stack Tags */}
+            {/* Skills → Project Evidence Matrix */}
             <div className="mt-10 pt-8 hairline-t">
-              <div className="eyebrow mb-4">DAILY INSTRUMENTS</div>
-              <div className="flex flex-wrap gap-2">
-                {WORKED_WITH.map((t) => (
-                  <span
-                    key={t}
-                    className="rounded-md bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[11.5px] text-[var(--text-secondary)] hairline-all"
+              <div className="eyebrow mb-4">SKILLS &amp; PROOF-BY-PROJECT MATRIX</div>
+              <div className="space-y-4">
+                {SKILL_MAPPINGS.map((group) => (
+                  <div
+                    key={group.category}
+                    className="rounded-xl bg-[var(--bg-surface)] p-4 hairline-all"
                   >
-                    {t}
-                  </span>
+                    <div className="mb-2.5 text-[13px] font-medium text-[var(--text-primary)]">
+                      {group.category}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {group.skills.map((skill) => (
+                        <span
+                          key={skill}
+                          className="rounded bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] hairline-all"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2.5 font-mono text-[10.5px]">
+                      <span className="text-[var(--text-muted)]">USED IN:</span>
+                      {group.projects.map((proj) =>
+                        proj.to ? (
+                          <Link
+                            key={proj.label}
+                            to={proj.to}
+                            className="inline-flex items-center gap-0.5 text-[var(--accent-active)] underline underline-offset-4 hover:opacity-80"
+                          >
+                            {proj.label}
+                          </Link>
+                        ) : (
+                          <a
+                            key={proj.label}
+                            href={proj.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-[var(--accent-active)] underline underline-offset-4 hover:opacity-80"
+                          >
+                            {proj.label} <ArrowUpRight className="h-2.5 w-2.5" />
+                          </a>
+                        )
+                      )}
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
