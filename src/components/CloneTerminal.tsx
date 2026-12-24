@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Mic, MicOff, X, Send, Volume2, VolumeX, ArrowRight, ExternalLink } from 'lucide-react';
 import { PROFILE } from '../data/portfolioData';
 import { usePortfolio } from '../context/PortfolioContext';
+import { HeroWaveCanvas } from './HeroWaveCanvas';
 import {
   detectLanguage,
   detectProjectWalkthrough,
@@ -30,24 +31,24 @@ function getLocalFallbackAnswer(query: string, lang: 'hindi' | 'hinglish' | 'eng
   const q = query.toLowerCase();
 
   if (q.includes('hinglish')) {
-    return 'Hi! Main Sneha ka AI clone hoon. Maine 11th mein PCB liya tha, phir 12th mein 2 mahine mein CBSE Math clear karke CS & AI Engineering join kiya. AudioTruth, DocuQuery (AWS + k3s), Guava MCP token engine, aur code-red sab maine end-to-end build kiya hai. Aap kis project ya skill ke baare mein jaanna chahte ho?';
+    return 'Hi! Yeh Tyagi ka AI clone hai. Tyagi ne 11th mein PCB liya tha, phir 12th mein 2 mahine mein CBSE Math clear karke CS aur AI Engineering join kiya. AudioTruth, DocuQuery (AWS + k3s), Guava MCP, aur code-red sab Tyagi ne end-to-end build kiya hai. Kis project ya skill ke baare mein jaanna hai?';
   }
   if (q.includes('dsa') || q.includes('leetcode') || q.includes('algorithm')) {
     return lang === 'hinglish'
-      ? 'DSA fundamentals kaafi strong hain—GitHub pe C++ mein Leetcode_c- archive maintain karti hoon. Arrays, Sliding Window, Two Pointers, Trees, Graphs (BFS, DFS, Dijkstra, DSU), aur DP memoization se tabulation tak, hamesha pehle time aur space complexity analyze karti hoon.'
-      : 'My DSA fundamentals are grounded in a consistent C++ LeetCode archive (Leetcode_c-). I work comfortably across arrays, sliding window, two pointers, trees, graphs (BFS, DFS, Dijkstra, topological sort, DSU), and dynamic programming—always starting with Big-O time and space complexity.';
+      ? 'Tyagi ke DSA fundamentals strong hain—GitHub pe C++ mein Leetcode_c- archive maintained hai. Arrays, Sliding Window, Two Pointers, Trees, Graphs (BFS, DFS, Dijkstra, DSU), aur DP memoization se tabulation tak, Tyagi hamesha pehle Big-O time aur space complexity analyze karti hai.'
+      : 'Tyagi maintains a consistent C++ LeetCode archive (Leetcode_c-). Tyagi works confidently across arrays, sliding window, two pointers, trees, graphs (BFS, DFS, Dijkstra, topological sort, DSU), and dynamic programming—always analyzing Big-O time and space complexity first.';
   }
   if (q.includes('short version')) {
-    return 'I’m Tyagi, Sneha’s AI clone. Sneha is a 3rd-year CS (AI) student in Bengaluru who pivoted from pre-med PCB by clearing CBSE Math in two months. She ships real-time voice agents, AudioTruth, DocuQuery on AWS/k3s, Guava MCP, and code-red.';
+    return 'This is Tyagi’s AI clone. Tyagi is a 3rd-year CS (AI) student in Bengaluru who pivoted from pre-med PCB by clearing CBSE Math in two months. Tyagi builds real-time voice agents, AudioTruth, DocuQuery on AWS/k3s, Guava MCP, and code-red.';
   }
   if (q.includes('superpower')) {
-    return 'Fast learning, fundamentals-first thinking, and reliable end-to-end execution. Instead of calling an LLM API blindly, I solve what can be done deterministically with DSP, ASTs, caching, and classical ML first.';
+    return 'Tyagi’s superpowers are fast learning, fundamentals-first thinking, and end-to-end execution. Instead of calling an LLM API blindly, Tyagi solves what can be done deterministically with DSP, ASTs, caching, and classical ML first.';
   }
   if (lang === 'hindi') {
     return chunks[0]?.content || PROFILE.heroStatement;
   }
   if (lang === 'hinglish') {
-    return `Seedha answer deta hoon: ${chunks[0]?.content || PROFILE.heroStatement}`;
+    return `Seedha bataun to: ${chunks[0]?.content || PROFILE.heroStatement}`;
   }
   return chunks[0]?.content || PROFILE.heroStatement;
 }
@@ -84,6 +85,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [micOn, setMicOn] = useState(false);
+  const [micHint, setMicHint] = useState<string>('');
   const [interimText, setInterimText] = useState('');
   const [status, setStatus] = useState<'IDLE' | 'LISTENING' | 'THINKING' | 'SPEAKING'>('IDLE');
   const [engineLabel, setEngineLabel] = useState<string>(() => {
@@ -94,13 +96,18 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const [ragCount, setRagCount] = useState(0);
   const [walkthroughTarget, setWalkthroughTarget] = useState<ProjectWalkthroughTarget | null>(null);
   const [fullText, setFullText] = useState(
-    `Clone loaded. RAG index synced. I'm ${PROFILE.shortName}—ask me in English, Hindi, or Hinglish. Try "walk me through AudioTruth" or turn MIC ON for hands-free conversation.`
+    `Clone loaded. RAG index synced. Ask about Tyagi in English, Hindi, or Hinglish—try "walk me through AudioTruth" or click MIC ON for live barge-in conversation.`
   );
   const [displayedText, setDisplayedText] = useState('');
   const [input, setInput] = useState('');
 
-  // Refs for smooth organic head movement, audio cancellation & barge-in
-  const headWrapRef = useRef<HTMLDivElement | null>(null);
+  // Refs for stiff body, neck/eyes cursor tracking, speaking-only head motion & lips
+  const neckRef = useRef<HTMLDivElement | null>(null);
+  const headSpeakRef = useRef<HTMLDivElement | null>(null);
+  const mouthRef = useRef<HTMLDivElement | null>(null);
+  const eyeLeftRef = useRef<HTMLSpanElement | null>(null);
+  const eyeRightRef = useRef<HTMLSpanElement | null>(null);
+
   const pointerTargetRef = useRef({ nx: 0, ny: 0 });
   const pointerSmoothRef = useRef({ nx: 0, ny: 0 });
   const statusRef = useRef<'IDLE' | 'LISTENING' | 'THINKING' | 'SPEAKING'>('IDLE');
@@ -127,7 +134,6 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     voiceEnabledRef.current = voiceEnabled;
   }, [voiceEnabled]);
 
-  // Preload browser speech voices asynchronously
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const loadVoices = () => {
@@ -140,7 +146,11 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     };
   }, []);
 
-  // Continuous organic human-like head movement + damped cursor tracking + speaking nod cadence
+  // Animation loop:
+  // - Body stays completely stiff (ZERO vertical float)
+  // - Neck smoothly rotates to track cursor, eyes subtly follow gaze
+  // - Head itself stays STILL when idle, and ONLY moves subtly while SPEAKING
+  // - Lips articulate rhythmically while SPEAKING
   useEffect(() => {
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -155,29 +165,51 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       const t = (now - start) / 1000;
       const cur = pointerSmoothRef.current;
       const tgt = pointerTargetRef.current;
-      cur.nx += (tgt.nx - cur.nx) * 0.06;
-      cur.ny += (tgt.ny - cur.ny) * 0.06;
+      cur.nx += (tgt.nx - cur.nx) * 0.08;
+      cur.ny += (tgt.ny - cur.ny) * 0.08;
 
-      // Subtle natural human breathing & micro-turns
-      const idleYaw = Math.sin(t * 0.65) * 4.5 + Math.sin(t * 1.42) * 1.4;
-      const idlePitch = Math.cos(t * 0.52) * 2.8 + Math.sin(t * 1.1) * 0.9;
-      const idleRoll = Math.sin(t * 0.44) * 1.4;
-      const breatheY = Math.sin(t * 1.15) * 5;
+      // Neck tracks cursor around bottom neck pivot — body stays stiff, zero floating
+      const neckYaw = cur.nx * 14;
+      const neckPitch = -cur.ny * 8;
+      const neckRoll = cur.nx * 2.5;
+      if (neckRef.current) {
+        neckRef.current.style.transform = `perspective(950px) rotateY(${neckYaw.toFixed(2)}deg) rotateX(${neckPitch.toFixed(2)}deg) rotateZ(${neckRoll.toFixed(2)}deg)`;
+      }
 
-      // Extra cadence nod while speaking, subtle attentive lean while listening
-      const s = statusRef.current;
-      const speakNod = s === 'SPEAKING' ? Math.sin(t * 5.2) * 2.6 + Math.sin(t * 2.7) * 1.6 : 0;
-      const speakScale = s === 'SPEAKING' ? 1.02 + Math.sin(t * 4.4) * 0.012 : s === 'LISTENING' ? 1.04 : 1;
-      const listenTilt = s === 'LISTENING' ? -2.2 : 0;
+      // Eyes follow cursor subtly
+      const eyeX = cur.nx * 4.5;
+      const eyeY = cur.ny * 2.6;
+      const eyeTransform = `translate(${eyeX.toFixed(2)}px, ${eyeY.toFixed(2)}px)`;
+      if (eyeLeftRef.current) eyeLeftRef.current.style.transform = eyeTransform;
+      if (eyeRightRef.current) eyeRightRef.current.style.transform = eyeTransform;
 
-      const rotY = idleYaw + cur.nx * 18;
-      const rotX = idlePitch + speakNod - cur.ny * 12;
-      const rotZ = idleRoll + listenTilt + cur.nx * 2;
-      const transX = cur.nx * 14 + Math.sin(t * 0.5) * 3;
-      const transY = breatheY + cur.ny * 8;
+      // Head stays STILL unless SPEAKING
+      const isSpeaking = statusRef.current === 'SPEAKING';
+      if (headSpeakRef.current) {
+        if (isSpeaking) {
+          const nodX = Math.sin(t * 5.8) * 2.2 + Math.sin(t * 2.9) * 1.1;
+          const nodY = Math.cos(t * 3.4) * 1.8;
+          const nodZ = Math.sin(t * 2.1) * 0.9;
+          headSpeakRef.current.style.transform = `rotateX(${nodX.toFixed(2)}deg) rotateY(${nodY.toFixed(2)}deg) rotateZ(${nodZ.toFixed(2)}deg)`;
+        } else {
+          headSpeakRef.current.style.transform = 'rotateX(0deg) rotateY(0deg) rotateZ(0deg)';
+        }
+      }
 
-      if (headWrapRef.current) {
-        headWrapRef.current.style.transform = `perspective(950px) translate3d(${transX.toFixed(2)}px, ${transY.toFixed(2)}px, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) rotateZ(${rotZ.toFixed(2)}deg) scale(${speakScale.toFixed(3)})`;
+      // Lip articulation matching human speech rhythm (closed when silent)
+      if (mouthRef.current) {
+        if (isSpeaking) {
+          const syllable = Math.abs(Math.sin(t * 11.5)) * 0.65 + Math.abs(Math.sin(t * 6.3)) * 0.35;
+          const openH = 2 + syllable * 10;
+          const openW = 30 - syllable * 6;
+          mouthRef.current.style.height = `${openH.toFixed(1)}px`;
+          mouthRef.current.style.width = `${openW.toFixed(1)}px`;
+          mouthRef.current.style.opacity = `${(0.45 + syllable * 0.45).toFixed(2)}`;
+        } else {
+          mouthRef.current.style.height = '2px';
+          mouthRef.current.style.width = '28px';
+          mouthRef.current.style.opacity = '0.0';
+        }
       }
 
       rafId = requestAnimationFrame(animate);
@@ -199,7 +231,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const interruptForBargeIn = useCallback(() => {
     const now = Date.now();
-    if (now - lastBargeAtRef.current < 300) return;
+    if (now - lastBargeAtRef.current < 280) return;
     lastBargeAtRef.current = now;
 
     if (abortControllerRef.current) {
@@ -288,12 +320,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
               await audio.play();
               return;
             }
-          } else {
-            console.warn('Sarvam TTS returned status:', res.status);
           }
         } catch (err) {
           if ((err as Error)?.name === 'AbortError') return;
-          console.warn('Sarvam TTS fallback to browser voice:', err);
         }
       }
 
@@ -347,7 +376,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             signal,
             body: JSON.stringify({
               model,
-              temperature: 0.6,
+              temperature: 0.55,
               max_tokens: 240,
               messages: [
                 { role: 'system', content: systemPrompt },
@@ -357,10 +386,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             }),
           });
           if (signal.aborted) return null;
-          if (!res.ok) {
-            console.warn(`Sarvam LLM (${model}) status:`, res.status);
-            continue;
-          }
+          if (!res.ok) continue;
           const data = await res.json();
           const content = data?.choices?.[0]?.message?.content;
           if (typeof content === 'string' && content.trim()) {
@@ -372,7 +398,6 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
           }
         } catch (err) {
           if ((err as Error)?.name === 'AbortError') return null;
-          console.warn(`Sarvam LLM (${model}) error:`, err);
         }
       }
       return null;
@@ -405,10 +430,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
           }
         );
         if (signal.aborted) return null;
-        if (!res.ok) {
-          console.warn('Gemini fallback status:', res.status);
-          return null;
-        }
+        if (!res.ok) return null;
         const data = await res.json();
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (typeof text === 'string' && text.trim()) {
@@ -416,7 +438,6 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return null;
-        console.warn('Gemini fallback error:', err);
       }
       return null;
     },
@@ -444,7 +465,6 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       const chunks = retrieveRagContext(cleaned, 4);
       setRagCount(chunks.length);
 
-      // Auto-redirect on walkthrough requests
       const target = detectProjectWalkthrough(cleaned);
       if (target) {
         setWalkthroughTarget(target);
@@ -459,23 +479,24 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
       const langRule =
         lang === 'hindi'
-          ? 'The user spoke/wrote in Hindi (Devanagari). Reply naturally in clear, polite, intelligent Hindi with standard English technical terms (like RAG, API, Big-O, Docker, FastAPI).'
+          ? 'The user spoke/wrote in Hindi (Devanagari). Reply clearly in natural Hindi with standard English tech terms (RAG, API, Big-O, Docker).'
           : lang === 'hinglish'
-          ? 'The user spoke/wrote in Hinglish (Roman Hindi + English). Reply in natural, conversational, everyday Hinglish—calm, smart, confident, and articulate. Do NOT use forced Gen-Z slang (avoid "no cap", "lowkey", "cook", "fod ke", "rizz", etc.).'
-          : 'The user spoke/wrote in English. Reply in crisp, warm, articulate engineering English—confident, grounded, and technically sharp. Do NOT use Gen-Z slang (avoid "no cap", "lowkey", "slay", "vibes", "cook", etc.).';
+          ? 'The user spoke/wrote in Hinglish. Reply in calm, natural everyday Hinglish—no forced Gen-Z slang.'
+          : 'The user spoke/wrote in English. Reply in crisp, warm, articulate engineering English—no Gen-Z slang.';
 
       const walkthroughNote = target
-        ? `NOTE: You just opened the "${target.title}" case study page (${target.route}) behind this terminal. Briefly mention you pulled it up and walk through the architecture clearly.`
+        ? `NOTE: You just opened the "${target.title}" case study page (${target.route}) behind this terminal. Mention that you pulled up ${target.title} for them and walk through how Tyagi built it.`
         : '';
 
       const systemPrompt = [
-        `You are Tyagi, the female AI clone of ${PROFILE.name} (${PROFILE.titleLine}).`,
-        `Tone: Natural, warm, confident, sharp AI engineer. Speak like a thoughtful builder talking directly to a recruiter, founder, or fellow engineer—never slangy or exaggerated.`,
-        `Technical depth: Strong across AI/ML, RAG, Vector DBs, MCP, multi-agent systems, FastAPI, Docker/k3s, cloud, AND DSA (C++, Big-O time/space complexity, graphs, dynamic programming, trees, sliding window). Always prioritize fundamentals before blind LLM API calls.`,
+        `CRITICAL IDENTITY RULE: You are an AI clone representing ${PROFILE.name}, whose nickname is "Tyagi".`,
+        `ALWAYS refer to ${PROFILE.name} in the THIRD PERSON as "Tyagi" (NEVER say "I built", "I studied", "my project", or "I am Sneha"). Example: "Tyagi built AudioTruth...", "Tyagi cleared CBSE Math in two months..."`,
+        `Tone: Natural, articulate, confident, calm AI engineer. No slang, no exaggerated hype.`,
+        `Technical depth: Fluent in AI/ML, RAG, Vector DBs, MCP, multi-agent systems, FastAPI, Docker/k3s, cloud, and DSA (C++, Big-O complexity, graphs, DP, trees).`,
         langRule,
         walkthroughNote,
-        `Ground all claims about Sneha, her skills, and her projects strictly in the retrieved RAG context below. For general tech or DSA questions, explain clearly and concisely with real complexity/architecture details.`,
-        `Format: 2–3 clear spoken sentences in plain text only (no markdown, no bullets, no asterisks).`,
+        `Ground every claim about Tyagi strictly in the retrieved RAG context below.`,
+        `Format: 2–3 clear spoken sentences, plain text only (no markdown, no bullets, no asterisks).`,
         `\n--- RETRIEVED RAG CONTEXT ---\n${ragContextBlock}`,
       ]
         .filter(Boolean)
@@ -506,7 +527,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     [playClick, stopAllAudio, navigate, askSarvamLLM, askGeminiFallback, speak]
   );
 
-  // Persistent Hands-Free Mic with True Barge-In
+  // Persistent hands-free microphone with true barge-in
   const startContinuousMic = useCallback(() => {
     const win = window as unknown as {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
@@ -514,11 +535,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SR) {
-      setMicOn(false);
-      setStatus('IDLE');
-      setFullText(
-        'Microphone speech recognition is not supported in this browser. Please type your question below or try Chrome/Edge.'
-      );
+      setMicHint('Browser does not support SpeechRecognition (use Chrome or Edge).');
       return;
     }
 
@@ -541,7 +558,6 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
         const meaningfulInterim = interim.trim();
         if (meaningfulInterim.length >= 2) {
-          // True barge-in: cut off current speech/LLM the instant user starts talking
           if (statusRef.current === 'SPEAKING' || statusRef.current === 'THINKING') {
             interruptForBargeIn();
           }
@@ -558,26 +574,34 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       rec.onerror = (e) => {
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
           setMicOn(false);
+          micOnRef.current = false;
+          setMicHint('Mic blocked — allow microphone access in browser address bar.');
           setStatus('IDLE');
-          setFullText('Microphone permission was denied. Please allow mic access in your browser.');
+        } else if (e.error && e.error !== 'no-speech' && e.error !== 'aborted') {
+          setMicHint(`Mic error: ${e.error}`);
         }
       };
 
       rec.onend = () => {
-        // Keep listening automatically while MIC ON is active
         if (micOnRef.current) {
-          try {
-            rec.start();
-          } catch {
-            // already restarting
-          }
+          window.setTimeout(() => {
+            if (!micOnRef.current) return;
+            try {
+              rec.start();
+            } catch {
+              // ignore restart race
+            }
+          }, 150);
         }
       };
 
       rec.start();
+      setMicHint('');
       setMicOn(true);
+      micOnRef.current = true;
       if (statusRef.current === 'IDLE') setStatus('LISTENING');
-    } catch {
+    } catch (err) {
+      setMicHint(`Could not start mic: ${(err as Error)?.message || 'unknown error'}`);
       setMicOn(false);
     }
   }, [interruptForBargeIn, askClone]);
@@ -586,6 +610,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     micOnRef.current = false;
     setMicOn(false);
     setInterimText('');
+    setMicHint('');
     if (recognitionRef.current) {
       recognitionRef.current.onend = null;
       try {
@@ -600,11 +625,8 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const toggleMic = () => {
     playClick(580);
-    if (micOn) {
-      stopContinuousMic();
-    } else {
-      startContinuousMic();
-    }
+    if (micOn) stopContinuousMic();
+    else startContinuousMic();
   };
 
   useEffect(() => {
@@ -618,8 +640,8 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const wrapperClass =
     mode === 'overlay'
-      ? 'fixed inset-0 lg:left-[252px] z-50 flex flex-col justify-between bg-black'
-      : 'absolute inset-0 z-20 flex flex-col justify-between bg-black';
+      ? 'fixed inset-0 lg:left-[252px] z-50 flex flex-col justify-between bg-[#08090A]'
+      : 'absolute inset-0 z-20 flex flex-col justify-between bg-[#08090A]';
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -632,18 +654,22 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   return (
     <div
-      className={`${wrapperClass} animate-fade-in-up`}
+      className={`${wrapperClass} animate-fade-in-up overflow-hidden`}
       role="dialog"
-      aria-label="Talk to Sneha's AI clone"
+      aria-label="Talk to Tyagi's AI clone"
       onPointerMove={handlePointerMove}
       onPointerLeave={() => {
         pointerTargetRef.current = { nx: 0, ny: 0 };
       }}
     >
-      {/* Persistent Top Utility Bar matching brandon.wtf */}
+      {/* Keep the star & wave background ON behind the agent */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <HeroWaveCanvas intense />
+      </div>
+
+      {/* Persistent Top Utility Bar */}
       <div className="relative z-10 flex items-center justify-between px-5 pt-5 sm:px-8 sm:pt-7">
         <div className="flex items-center gap-4">
-          {/* Strictly controls background ambient sound */}
           <button
             type="button"
             onClick={() => {
@@ -656,7 +682,6 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             [ {soundOn ? 'SOUND OFF' : 'SOUND ON'} ]
           </button>
 
-          {/* Independent clone voice mute/unmute */}
           <button
             type="button"
             onClick={() => {
@@ -720,22 +745,79 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         </div>
       </div>
 
-      {/* Center Iridescent 3D Sculpted AI Head (pure black + organic human movement) */}
+      {/* Center Clone — Stiff body anchored at neck, NO rectangular background box */}
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-4">
-        <div ref={headWrapRef} className="relative flex items-center justify-center will-change-transform">
-          <img
-            src="/clone-head.png"
-            alt="Sneha Tyagi iridescent 3D AI clone head"
-            className={`relative h-[250px] w-[250px] select-none object-contain mix-blend-lighten transition-opacity duration-300 sm:h-[340px] sm:w-[340px] lg:h-[400px] lg:w-[400px] ${
-              status === 'THINKING' ? 'opacity-80' : 'opacity-100'
-            }`}
-          />
+        <div
+          className="relative flex items-center justify-center"
+          style={{
+            WebkitMaskImage:
+              'radial-gradient(ellipse 68% 76% at 50% 48%, black 58%, transparent 100%)',
+            maskImage:
+              'radial-gradient(ellipse 68% 76% at 50% 48%, black 58%, transparent 100%)',
+          }}
+        >
+          {/* Neck rotation wrapper: anchored at base of neck so body stays stiff */}
+          <div
+            ref={neckRef}
+            className="relative will-change-transform"
+            style={{ transformOrigin: '50% 90%' }}
+          >
+            {/* Head speaking wrapper: stays STILL unless SPEAKING */}
+            <div
+              ref={headSpeakRef}
+              className="relative will-change-transform"
+              style={{ transformOrigin: '50% 72%' }}
+            >
+              <img
+                src="/clone-head.png"
+                alt="Tyagi iridescent 3D AI clone"
+                className="relative h-[260px] w-[260px] select-none object-contain mix-blend-screen sm:h-[340px] sm:w-[340px] lg:h-[400px] lg:w-[400px]"
+              />
+
+              {/* Subtle gaze-tracking eye highlights */}
+              <div
+                className="pointer-events-none absolute left-[38%] top-[43%] flex h-3 w-3 items-center justify-center"
+                aria-hidden="true"
+              >
+                <span
+                  ref={eyeLeftRef}
+                  className="h-1.5 w-1.5 rounded-full bg-cyan-200/70 blur-[0.8px] transition-transform duration-75"
+                />
+              </div>
+              <div
+                className="pointer-events-none absolute left-[59%] top-[43%] flex h-3 w-3 items-center justify-center"
+                aria-hidden="true"
+              >
+                <span
+                  ref={eyeRightRef}
+                  className="h-1.5 w-1.5 rounded-full bg-cyan-200/70 blur-[0.8px] transition-transform duration-75"
+                />
+              </div>
+
+              {/* Subtle lip articulation bar synced with speaking cadence */}
+              <div
+                className="pointer-events-none absolute left-1/2 top-[67.5%] -translate-x-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              >
+                <div
+                  ref={mouthRef}
+                  className="rounded-full bg-gradient-to-b from-cyan-100/80 via-black/90 to-emerald-200/50 transition-opacity duration-150"
+                  style={{ height: '2px', width: '28px', opacity: 0 }}
+                />
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Live barge-in transcript indicator */}
+        {/* Live Barge-In Transcript or Mic Error */}
         {interimText && (
-          <div className="mt-2 rounded-full border border-emerald-400/40 bg-emerald-500/10 px-4 py-1 font-mono text-[11px] text-emerald-200">
+          <div className="mt-2 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-4 py-1 font-mono text-[11px] text-emerald-200 backdrop-blur-sm">
             Hearing: &ldquo;{interimText}&rdquo;
+          </div>
+        )}
+        {micHint && (
+          <div className="mt-2 rounded-full border border-amber-400/40 bg-amber-500/15 px-4 py-1 font-mono text-[11px] text-amber-200 backdrop-blur-sm">
+            {micHint}
           </div>
         )}
 
@@ -747,7 +829,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
               stopContinuousMic();
               setCloneOpen(false);
             }}
-            className="mt-2 inline-flex items-center gap-2 rounded-full border border-blue-400/40 bg-blue-500/15 px-3.5 py-1.5 font-mono text-[11px] text-blue-200 transition-colors hover:bg-blue-500/25"
+            className="mt-2 inline-flex items-center gap-2 rounded-full border border-blue-400/40 bg-blue-500/15 px-3.5 py-1.5 font-mono text-[11px] text-blue-200 backdrop-blur-sm transition-colors hover:bg-blue-500/25"
           >
             <span>Opened {walkthroughTarget.title} case study behind this terminal</span>
             <ExternalLink className="h-3 w-3" />
@@ -762,7 +844,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
               key={chip}
               type="button"
               onClick={() => void askClone(chip)}
-              className="rounded border border-white/10 bg-[#14161A]/90 px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition-all hover:border-white/30 hover:bg-[#1B1E24] hover:text-white"
+              className="rounded border border-white/10 bg-[#14161A]/85 px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 backdrop-blur-sm transition-all hover:border-white/30 hover:bg-[#1B1E24] hover:text-white"
             >
               {chip}
             </button>
@@ -771,10 +853,10 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       </div>
 
       {/* Bottom Terminal Bar */}
-      <div className="relative z-10 border-t border-white/10 bg-black px-6 py-6 lg:px-10">
+      <div className="relative z-10 border-t border-white/10 bg-[#08090A]/85 px-6 py-6 backdrop-blur-md lg:px-10">
         <div className="mx-auto flex max-w-6xl flex-col gap-5 md:flex-row md:items-center md:justify-between">
           {/* Output Area */}
-          <div className="flex-1 md:pr-8">
+          <div className="flex-1 md:pr-6">
             <div className="mb-2 flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-zinc-400">
               <span
                 className={`inline-block h-1.5 w-1.5 rounded-full ${
@@ -787,9 +869,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
                     : 'bg-white'
                 }`}
               />
-              <span>
-                {PROFILE.shortName.toUpperCase()}&apos;S CLONE / {status}
-              </span>
+              <span>TYAGI&apos;S CLONE / {status}</span>
             </div>
             <p className="min-h-[3.2rem] font-mono text-[15px] leading-[1.5] text-zinc-100 sm:text-[17px]">
               {displayedText}
@@ -797,14 +877,14 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             </p>
           </div>
 
-          {/* Input Box + Explicit Always-Visible MIC ON/OFF Button */}
-          <div className="flex w-full items-center gap-2.5 md:w-auto">
+          {/* Input Box + Big Always-Visible MIC ON/OFF Button */}
+          <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center md:w-auto">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void askClone(input);
               }}
-              className="flex flex-1 items-center gap-2 border border-white/25 bg-[#0E1013] px-3 py-2 md:w-[280px]"
+              className="flex flex-1 items-center gap-2 border border-white/25 bg-[#0E1013] px-3 py-2.5 sm:w-[270px]"
             >
               <span className="font-mono text-[13px] text-zinc-400">&gt;</span>
               <input
@@ -827,19 +907,18 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
               )}
             </form>
 
-            {/* Always-Visible Mic ON/OFF Toggle (supports barge-in!) */}
             <button
               type="button"
               onClick={toggleMic}
               aria-pressed={micOn}
               aria-label={micOn ? 'Turn microphone off' : 'Turn microphone on'}
-              className={`flex shrink-0 items-center gap-1.5 border px-3 py-2.5 font-mono text-[11px] tracking-[0.1em] transition-colors ${
+              className={`flex shrink-0 items-center justify-center gap-2 rounded border px-4 py-2.5 font-mono text-[11px] font-medium tracking-[0.12em] transition-all ${
                 micOn
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                  : 'border-white/25 bg-[#0E1013] text-zinc-300 hover:border-white/50 hover:text-white'
+                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.28)]'
+                  : 'border-white/40 bg-white/10 text-white hover:border-white hover:bg-white/20'
               }`}
             >
-              {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+              {micOn ? <Mic className="h-4 w-4 animate-pulse" /> : <MicOff className="h-4 w-4" />}
               <span>{micOn ? 'MIC ON' : 'MIC OFF'}</span>
             </button>
           </div>
