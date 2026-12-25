@@ -67,7 +67,16 @@ function getLocalFallbackAnswer(query: string, lang: 'hindi' | 'hinglish' | 'eng
   return chunks[0]?.content || PROFILE.heroStatement;
 }
 
-const SARVAM_BASE = '/api/sarvam';
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
 
 interface BrowserSpeechRecognition {
   lang: string;
@@ -102,11 +111,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const [micHint, setMicHint] = useState<string>('');
   const [interimText, setInterimText] = useState('');
   const [status, setStatus] = useState<'IDLE' | 'LISTENING' | 'THINKING' | 'SPEAKING'>('IDLE');
-  const [engineLabel, setEngineLabel] = useState<string>(() => {
-    if (import.meta.env.VITE_SARVAM_API_KEY) return 'SARVAM + RAG';
-    if (import.meta.env.VITE_GEMINI_API_KEY) return 'GEMINI + RAG';
-    return 'LOCAL RAG';
-  });
+  const [engineLabel, setEngineLabel] = useState<string>('SARVAM + RAG');
   const [ragCount, setRagCount] = useState(0);
   const [walkthroughTarget, setWalkthroughTarget] = useState<ProjectWalkthroughTarget | null>(null);
   const introTextRef = useRef<string>(pendingIntro || buildIntroMonologue());
@@ -327,26 +332,19 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   }, [stopAllAudio]);
 
   const transcribeWithSarvam = useCallback(async (wavBlob: Blob): Promise<string | null> => {
-    const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
-    if (!sarvamKey || wavBlob.size < 4000) return null;
+    if (wavBlob.size < 4000) return null;
     try {
-      const form = new FormData();
-      form.append('file', wavBlob, 'utterance.wav');
-      form.append('model', 'saaras:v4');
-      form.append('mode', 'codemix');
-      form.append('language_code', 'unknown');
-
-      const res = await fetch(`${SARVAM_BASE}/speech-to-text`, {
+      const audioBase64 = await blobToBase64(wavBlob);
+      const res = await fetch('/api/stt', {
         method: 'POST',
         headers: {
-          'api-subscription-key': sarvamKey,
+          'Content-Type': 'application/json',
         },
-        body: form,
+        body: JSON.stringify({ audioBase64 }),
       });
       if (!res.ok) {
-        const errTxt = await res.text();
-        console.warn('Sarvam STT status:', res.status, errTxt.slice(0, 120));
-        setMicHint(`Sarvam STT error (${res.status}) — please try again.`);
+        console.warn('Sarvam STT status:', res.status);
+        setMicHint(`Voice STT unavailable (${res.status}) — please try again.`);
         return null;
       }
       const data = await res.json();
@@ -354,7 +352,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       return transcript || null;
     } catch (err) {
       console.warn('Sarvam STT error:', err);
-      setMicHint('Could not reach Sarvam STT — check connection.');
+      setMicHint('Could not reach voice STT — check connection.');
       return null;
     }
   }, []);
@@ -388,7 +386,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const startVadMonitor = useCallback(async () => {
     stopVadMonitor();
     if (!navigator.mediaDevices?.getUserMedia) return;
-    const useSarvamStt = Boolean(import.meta.env.VITE_SARVAM_API_KEY);
+    const useSarvamStt = true;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -612,42 +610,34 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         return;
       }
 
-      const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
-      if (sarvamKey) {
-        try {
-          const res = await fetch(`${SARVAM_BASE}/text-to-speech`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'api-subscription-key': sarvamKey,
-            },
-            signal,
-            body: JSON.stringify({
-              text: text.slice(0, 750),
-              language_code: lang === 'english' ? 'en-IN' : 'hi-IN',
-              model: 'bulbul:v3',
-              speaker: 'aditya',
-              pace: 0.92,
-              speech_sample_rate: 24000,
-            }),
-          });
-          if (signal?.aborted) return;
-          if (res.ok) {
-            const data = await res.json();
-            const b64 = data?.audios?.[0];
-            if (b64) {
-              const audio = new Audio(`data:audio/wav;base64,${b64}`);
-              audioRef.current = audio;
-              audio.onended = () => resumeRecAfterSpeaking();
-              audio.onerror = () => speakBrowserFallback(text, lang);
-              await audio.play();
-              return;
-            }
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          signal,
+          body: JSON.stringify({
+            text: text.slice(0, 750),
+            lang,
+          }),
+        });
+        if (signal?.aborted) return;
+        if (res.ok) {
+          const data = await res.json();
+          const b64 = data?.audio;
+          if (typeof b64 === 'string' && b64) {
+            const audio = new Audio(`data:audio/wav;base64,${b64}`);
+            audioRef.current = audio;
+            audio.onended = () => resumeRecAfterSpeaking();
+            audio.onerror = () => speakBrowserFallback(text, lang);
+            await audio.play();
+            return;
           }
-        } catch (err) {
-          if ((err as Error)?.name === 'AbortError') return;
-          console.warn('Sarvam TTS fallback:', err);
         }
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        console.warn('Sarvam TTS fallback:', err);
       }
 
       if (!signal?.aborted) {
@@ -679,86 +669,33 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     };
   }, [fullText]);
 
-  const askSarvamLLM = useCallback(
+  const askBackendLLM = useCallback(
     async (
       query: string,
       systemPrompt: string,
       signal: AbortSignal
     ): Promise<{ text: string; modelUsed: string } | null> => {
-      const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
-      if (!sarvamKey) return null;
-
-      const models = ['sarvam-105b-conversations'];
-      for (const model of models) {
-        try {
-          const res = await fetch(`${SARVAM_BASE}/v2/chat/completions`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'api-subscription-key': sarvamKey,
-            },
-            signal,
-            body: JSON.stringify({
-              model,
-              temperature: 0.35,
-              max_tokens: 200,
-              messages: [
-                { role: 'system', content: systemPrompt },
-                ...historyRef.current.slice(-4),
-                { role: 'user', content: query },
-              ],
-            }),
-          });
-          if (signal.aborted) return null;
-          if (!res.ok) continue;
-          const data = await res.json();
-          const content = data?.choices?.[0]?.message?.content;
-          if (typeof content === 'string' && content.trim()) {
-            const clean = content
-              .replace(/<think>[\s\S]*?<\/think>/g, '')
-              .replace(/[*#`]/g, '')
-              .trim();
-            if (clean) return { text: clean, modelUsed: 'SARVAM + RAG' };
-          }
-        } catch (err) {
-          if ((err as Error)?.name === 'AbortError') return null;
-        }
-      }
-      return null;
-    },
-    []
-  );
-
-  const askGeminiFallback = useCallback(
-    async (
-      query: string,
-      systemPrompt: string,
-      signal: AbortSignal
-    ): Promise<{ text: string; modelUsed: string } | null> => {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
-      if (!apiKey) return null;
       try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-            apiKey
-          )}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal,
-            body: JSON.stringify({
-              contents: [
-                { role: 'user', parts: [{ text: `${systemPrompt}\n\nUser asks: ${query}` }] },
-              ],
-            }),
-          }
-        );
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          signal,
+          body: JSON.stringify({
+            query,
+            systemPrompt,
+            history: historyRef.current.slice(-4),
+          }),
+        });
         if (signal.aborted) return null;
         if (!res.ok) return null;
         const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (typeof text === 'string' && text.trim()) {
-          return { text: text.replace(/[*#`]/g, '').trim(), modelUsed: 'GEMINI + RAG' };
+        if (typeof data?.text === 'string' && data.text.trim()) {
+          return {
+            text: data.text.trim(),
+            modelUsed: typeof data.modelUsed === 'string' ? data.modelUsed : 'SARVAM + RAG',
+          };
         }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return null;
@@ -826,15 +763,13 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         .filter(Boolean)
         .join('\n');
 
-      const sarvamRes = await askSarvamLLM(cleaned, systemPrompt, controller.signal);
+      const backendRes = await askBackendLLM(cleaned, systemPrompt, controller.signal);
       if (controller.signal.aborted) return;
 
-      const finalRes =
-        sarvamRes ||
-        (await askGeminiFallback(cleaned, systemPrompt, controller.signal)) || {
-          text: getLocalFallbackAnswer(cleaned, lang),
-          modelUsed: 'LOCAL RAG',
-        };
+      const finalRes = backendRes || {
+        text: getLocalFallbackAnswer(cleaned, lang),
+        modelUsed: 'LOCAL RAG',
+      };
       if (controller.signal.aborted) return;
 
       setEngineLabel(finalRes.modelUsed);
@@ -849,7 +784,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       setFullText(finalRes.text);
       void speak(finalRes.text, lang, controller.signal, true);
     },
-    [playClick, stopAllAudio, navigate, askSarvamLLM, askGeminiFallback, speak]
+    [playClick, stopAllAudio, navigate, askBackendLLM, speak]
   );
 
   useEffect(() => {
@@ -858,8 +793,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   // Persistent hands-free microphone with true barge-in
   const startContinuousMic = useCallback(() => {
-    const hasSarvamKey = Boolean(import.meta.env.VITE_SARVAM_API_KEY);
-    if (hasSarvamKey && typeof MediaRecorder !== 'undefined') {
+    if (typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia)) {
       setMicHint('');
       setMicOn(true);
       micOnRef.current = true;

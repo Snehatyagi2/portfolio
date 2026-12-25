@@ -1,11 +1,6 @@
-// Neural human-sounding voice engine powered by Gemini 3.8 Flash TTS
+// Neural human-sounding voice engine powered by the server-side /api/tts proxy
 // Decodes complete audio/wav responses directly into Web Audio API with a real-time AnalyserNode
 // so the WebGL face shader reacts to the actual speech waveform energy.
-
-const TTS_MODEL = 'gemini-3.8-flash-tts';
-const TTS_VOICE = 'Gacrux'; // Deeper, mature, warm natural human voice
-const TTS_STYLE =
-  'warm, deeper, calm, natural human conversational tone with subtle breathing and realistic pacing; speak naturally in English, Hindi, or Hinglish matching the text';
 
 function base64ToArrayBuffer(b64: string): ArrayBuffer {
   const binary = atob(b64);
@@ -133,9 +128,6 @@ class NeuralVoiceEngine {
     const cached = this.bufferCache.get(cacheKey);
     if (cached) return cached;
 
-    const apiKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
-    if (!apiKey) return null;
-
     const ctx = this.ensureContext();
     if (!ctx) return null;
 
@@ -145,27 +137,21 @@ class NeuralVoiceEngine {
     signal.addEventListener('abort', onParentAbort, { once: true });
     const timeoutId = window.setTimeout(() => timeoutController.abort(), 5500);
     try {
-      // Detect Devanagari script for Hindi vs English/Hinglish
       const hasDevanagari = /[\u0900-\u097F]/.test(cacheKey);
-      const res = await fetch('https://api.sarvam.ai/text-to-speech', {
+      const res = await fetch('/api/tts', {
         method: 'POST',
         headers: {
-          'api-subscription-key': apiKey,
           'Content-Type': 'application/json',
         },
         signal: timeoutController.signal,
         body: JSON.stringify({
-          inputs: [cacheKey.slice(0, 500)],
-          target_language_code: hasDevanagari ? 'hi-IN' : 'en-IN',
-          speaker: 'anushka',
-          model: 'bulbul:v2',
-          pace: 1.05,
-          enable_preprocessing: true,
+          text: cacheKey.slice(0, 750),
+          lang: hasDevanagari ? 'hindi' : 'english',
         }),
       });
       if (!res.ok) return null;
       const data = await res.json();
-      const base64Audio: string | undefined = data?.audios?.[0];
+      const base64Audio: string | undefined = data?.audio;
       if (!base64Audio) return null;
 
       const arrayBuffer = base64ToArrayBuffer(base64Audio);
@@ -178,98 +164,6 @@ class NeuralVoiceEngine {
       return audioBuffer;
     } catch {
       return null;
-    } finally {
-      window.clearTimeout(timeoutId);
-      parentSignalCleanup: signal.removeEventListener('abort', onParentAbort);
-    }
-  }
-
-  private async fetchGeminiAudio(text: string, signal: AbortSignal): Promise<AudioBuffer | null> {
-    const cacheKey = text.trim();
-    const cached = this.bufferCache.get(cacheKey);
-    if (cached) return cached;
-
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
-    if (!apiKey) return null;
-
-    const ctx = this.ensureContext();
-    if (!ctx) return null;
-
-    const timeoutController = new AbortController();
-    const onParentAbort = () => timeoutController.abort();
-    if (signal.aborted) return null;
-    signal.addEventListener('abort', onParentAbort, { once: true });
-    const timeoutId = window.setTimeout(() => timeoutController.abort(), 5500);
-    try {
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-        method: 'POST',
-        headers: {
-          'x-goog-api-key': apiKey,
-          'Content-Type': 'application/json',
-        },
-        signal: timeoutController.signal,
-        body: JSON.stringify({
-          model: TTS_MODEL,
-          input: [
-            {
-              type: 'user_input',
-              content: [
-                {
-                  type: 'text',
-                  text: cacheKey,
-                  annotations: [
-                    {
-                      type: 'speech_metadata',
-                      style: TTS_STYLE,
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-          response_format: {
-            type: 'audio',
-            mime_type: 'audio/wav',
-          },
-          generation_config: {
-            speech_config: [{ voice: TTS_VOICE }],
-          },
-        }),
-      });
-
-      if (!res.ok) return null;
-      const data = await res.json();
-
-      // Extract last base64 audio block from steps[].content[] (or output_audio convenience)
-      let base64Audio: string | undefined = data?.output_audio?.data;
-      if (!base64Audio && Array.isArray(data?.steps)) {
-        for (let i = data.steps.length - 1; i >= 0; i--) {
-          const step = data.steps[i];
-          if (step?.type === 'model_output' && Array.isArray(step.content)) {
-            for (let j = step.content.length - 1; j >= 0; j--) {
-              const c = step.content[j];
-              if (c?.type === 'audio' && typeof c.data === 'string' && c.data.length > 0) {
-                base64Audio = c.data;
-                break;
-              }
-            }
-          }
-          if (base64Audio) break;
-        }
-      }
-
-      if (!base64Audio) return null;
-
-      const arrayBuffer = base64ToArrayBuffer(base64Audio);
-      const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-
-      // Cache short cues and reuse recent responses
-      if (this.bufferCache.size > 24) {
-        const oldestKey = this.bufferCache.keys().next().value;
-        if (oldestKey) this.bufferCache.delete(oldestKey);
-      }
-      this.bufferCache.set(cacheKey, audioBuffer);
-      return audioBuffer;
     } finally {
       window.clearTimeout(timeoutId);
       signal.removeEventListener('abort', onParentAbort);
@@ -411,9 +305,7 @@ class NeuralVoiceEngine {
     this.abortController = controller;
 
     try {
-      const buffer =
-        (await this.fetchSarvamAudio(text, controller.signal)) ||
-        (await this.fetchGeminiAudio(text, controller.signal));
+      const buffer = await this.fetchSarvamAudio(text, controller.signal);
       if (controller.signal.aborted) return 'silent';
       if (buffer) {
         this.playBuffer(buffer, opts?.onStart, opts?.onEnd);
