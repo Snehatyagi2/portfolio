@@ -167,9 +167,6 @@ export const Sidebar: React.FC = () => {
           <span className="text-[14px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
             {PROFILE.name}
           </span>
-          <span className="font-mono text-[10px] tracking-[0.08em] text-[var(--text-muted)]">
-            BLR
-          </span>
         </Link>
 
         <div className="flex items-center gap-2">
