@@ -95,21 +95,13 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   });
   const [ragCount, setRagCount] = useState(0);
   const [walkthroughTarget, setWalkthroughTarget] = useState<ProjectWalkthroughTarget | null>(null);
-  const [fullText, setFullText] = useState(
-    `Clone loaded. RAG index synced. Ask about Tyagi in English, Hindi, or Hinglish—try "walk me through AudioTruth" or click MIC ON for live barge-in conversation.`
-  );
+  const INTRO_MONOLOGUE =
+    "This is Sneha Tyagi's clone. Built from her work, her stack, and how she thinks. Ask anything about Tyagi in English, Hindi, or Hinglish.";
+  const [fullText, setFullText] = useState(INTRO_MONOLOGUE);
   const [displayedText, setDisplayedText] = useState('');
   const [input, setInput] = useState('');
 
-  // Refs for stiff body, neck/eyes cursor tracking, speaking-only head motion & lips
-  const neckRef = useRef<HTMLDivElement | null>(null);
-  const headSpeakRef = useRef<HTMLDivElement | null>(null);
-  const mouthRef = useRef<HTMLDivElement | null>(null);
-  const eyeLeftRef = useRef<HTMLSpanElement | null>(null);
-  const eyeRightRef = useRef<HTMLSpanElement | null>(null);
-
   const pointerTargetRef = useRef({ nx: 0, ny: 0 });
-  const pointerSmoothRef = useRef({ nx: 0, ny: 0 });
   const statusRef = useRef<'IDLE' | 'LISTENING' | 'THINKING' | 'SPEAKING'>('IDLE');
   const micOnRef = useRef(false);
   const voiceEnabledRef = useRef(true);
@@ -120,6 +112,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const timerRef = useRef<number | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const historyRef = useRef<{ role: 'user' | 'assistant'; content: string }[]>([]);
+  const lastSpokenTextRef = useRef('');
+  const lastSpokeEndedAtRef = useRef(0);
+  const restartMicTimerRef = useRef<number | null>(null);
   const lastBargeAtRef = useRef(0);
 
   useEffect(() => {
@@ -146,77 +141,48 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     };
   }, []);
 
-  // Animation loop:
-  // - Body stays completely stiff (ZERO vertical float)
-  // - Neck smoothly rotates to track cursor, eyes subtly follow gaze
-  // - Head itself stays STILL when idle, and ONLY moves subtly while SPEAKING
-  // - Lips articulate rhythmically while SPEAKING
-  useEffect(() => {
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
-
-    let rafId = 0;
-    const start = performance.now();
-
-    const animate = (now: number) => {
-      const t = (now - start) / 1000;
-      const cur = pointerSmoothRef.current;
-      const tgt = pointerTargetRef.current;
-      cur.nx += (tgt.nx - cur.nx) * 0.08;
-      cur.ny += (tgt.ny - cur.ny) * 0.08;
-
-      // Neck tracks cursor around bottom neck pivot — body stays stiff, zero floating
-      const neckYaw = cur.nx * 14;
-      const neckPitch = -cur.ny * 8;
-      const neckRoll = cur.nx * 2.5;
-      if (neckRef.current) {
-        neckRef.current.style.transform = `perspective(950px) rotateY(${neckYaw.toFixed(2)}deg) rotateX(${neckPitch.toFixed(2)}deg) rotateZ(${neckRoll.toFixed(2)}deg)`;
+  const pauseRecForSpeaking = useCallback(() => {
+    if (restartMicTimerRef.current) {
+      window.clearTimeout(restartMicTimerRef.current);
+      restartMicTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // ignore
       }
+    }
+  }, []);
 
-      // Eyes follow cursor subtly
-      const eyeX = cur.nx * 4.5;
-      const eyeY = cur.ny * 2.6;
-      const eyeTransform = `translate(${eyeX.toFixed(2)}px, ${eyeY.toFixed(2)}px)`;
-      if (eyeLeftRef.current) eyeLeftRef.current.style.transform = eyeTransform;
-      if (eyeRightRef.current) eyeRightRef.current.style.transform = eyeTransform;
-
-      // Head stays STILL unless SPEAKING
-      const isSpeaking = statusRef.current === 'SPEAKING';
-      if (headSpeakRef.current) {
-        if (isSpeaking) {
-          const nodX = Math.sin(t * 5.8) * 2.2 + Math.sin(t * 2.9) * 1.1;
-          const nodY = Math.cos(t * 3.4) * 1.8;
-          const nodZ = Math.sin(t * 2.1) * 0.9;
-          headSpeakRef.current.style.transform = `rotateX(${nodX.toFixed(2)}deg) rotateY(${nodY.toFixed(2)}deg) rotateZ(${nodZ.toFixed(2)}deg)`;
-        } else {
-          headSpeakRef.current.style.transform = 'rotateX(0deg) rotateY(0deg) rotateZ(0deg)';
-        }
+  const resumeRecAfterSpeaking = useCallback(() => {
+    lastSpokeEndedAtRef.current = Date.now();
+    if (!micOnRef.current || !recognitionRef.current) {
+      setStatus('IDLE');
+      return;
+    }
+    setStatus('LISTENING');
+    if (restartMicTimerRef.current) window.clearTimeout(restartMicTimerRef.current);
+    restartMicTimerRef.current = window.setTimeout(() => {
+      if (!micOnRef.current || !recognitionRef.current || statusRef.current === 'SPEAKING') return;
+      try {
+        recognitionRef.current.start();
+      } catch {
+        // already running
       }
+    }, 500);
+  }, []);
 
-      // Lip articulation matching human speech rhythm (closed when silent)
-      if (mouthRef.current) {
-        if (isSpeaking) {
-          const syllable = Math.abs(Math.sin(t * 11.5)) * 0.65 + Math.abs(Math.sin(t * 6.3)) * 0.35;
-          const openH = 2 + syllable * 10;
-          const openW = 30 - syllable * 6;
-          mouthRef.current.style.height = `${openH.toFixed(1)}px`;
-          mouthRef.current.style.width = `${openW.toFixed(1)}px`;
-          mouthRef.current.style.opacity = `${(0.45 + syllable * 0.45).toFixed(2)}`;
-        } else {
-          mouthRef.current.style.height = '2px';
-          mouthRef.current.style.width = '28px';
-          mouthRef.current.style.opacity = '0.0';
-        }
-      }
-
-      rafId = requestAnimationFrame(animate);
-    };
-
-    rafId = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(rafId);
+  const isEchoOfClone = useCallback((heard: string): boolean => {
+    const h = heard.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+    const spoken = lastSpokenTextRef.current.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+    if (!h || !spoken) return false;
+    if (Date.now() - lastSpokeEndedAtRef.current < 1600 && spoken.includes(h)) return true;
+    const hWords = h.split(/\s+/).filter((w) => w.length > 2);
+    if (hWords.length < 2) return false;
+    const sSet = new Set(spoken.split(/\s+/));
+    const overlap = hWords.filter((w) => sSet.has(w)).length / hWords.length;
+    return overlap >= 0.55;
   }, []);
 
   const stopAllAudio = useCallback(() => {
@@ -258,34 +224,37 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         const voices = voicesRef.current.length
           ? voicesRef.current
           : window.speechSynthesis.getVoices();
-        const femaleVoice =
+        const maleVoice =
           voices.find(
             (v) =>
               (lang === 'hindi'
-                ? /hi-IN|hindi|lekha|swara|neerja/i.test(`${v.name} ${v.lang}`)
-                : /neerja|aria|jenny|zira|samantha|victoria|karen|female|google uk english female|google us english/i.test(
+                ? /hi-IN|hindi|madhur|prabhat|ravi|male/i.test(`${v.name} ${v.lang}`)
+                : /rishi|prabhat|ravi|daniel|david|mark|alex|google uk english male|male/i.test(
                     `${v.name} ${v.lang}`
                   )) && /^(en|hi)/i.test(v.lang)
           ) || voices.find((v) => /^en/i.test(v.lang));
-        if (femaleVoice) utter.voice = femaleVoice;
+        if (maleVoice) utter.voice = maleVoice;
         utter.lang = lang === 'hindi' ? 'hi-IN' : 'en-IN';
-        utter.rate = 1.03;
-        utter.pitch = 1.06;
-        utter.onend = () => setStatus(micOnRef.current ? 'LISTENING' : 'IDLE');
-        utter.onerror = () => setStatus(micOnRef.current ? 'LISTENING' : 'IDLE');
+        utter.rate = 0.88;
+        utter.pitch = 0.76;
+        utter.onend = () => resumeRecAfterSpeaking();
+        utter.onerror = () => resumeRecAfterSpeaking();
         window.speechSynthesis.speak(utter);
       } catch {
-        setStatus(micOnRef.current ? 'LISTENING' : 'IDLE');
+        resumeRecAfterSpeaking();
       }
     },
-    []
+    [resumeRecAfterSpeaking]
   );
 
   const speak = useCallback(
     async (text: string, lang: 'hindi' | 'hinglish' | 'english', signal?: AbortSignal) => {
       stopAllAudio();
+      lastSpokenTextRef.current = text;
+      pauseRecForSpeaking();
+
       if (!voiceEnabledRef.current) {
-        setStatus(micOnRef.current ? 'LISTENING' : 'IDLE');
+        resumeRecAfterSpeaking();
         return;
       }
 
@@ -302,9 +271,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             body: JSON.stringify({
               text: text.slice(0, 750),
               language_code: lang === 'english' ? 'en-IN' : 'hi-IN',
-              model: 'bulbul:v4-flash',
-              speaker: lang === 'hindi' ? 'kavya_hi_conversational' : 'ishita_enhi_companion',
-              pace: 1.02,
+              model: 'bulbul:v3',
+              speaker: 'shubh',
+              pace: 0.9,
               speech_sample_rate: 24000,
             }),
           });
@@ -315,7 +284,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             if (b64) {
               const audio = new Audio(`data:audio/wav;base64,${b64}`);
               audioRef.current = audio;
-              audio.onended = () => setStatus(micOnRef.current ? 'LISTENING' : 'IDLE');
+              audio.onended = () => resumeRecAfterSpeaking();
               audio.onerror = () => speakBrowserFallback(text, lang);
               await audio.play();
               return;
@@ -330,7 +299,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         speakBrowserFallback(text, lang);
       }
     },
-    [stopAllAudio, speakBrowserFallback]
+    [stopAllAudio, pauseRecForSpeaking, resumeRecAfterSpeaking, speakBrowserFallback]
   );
 
   // Typewriter animation
@@ -376,8 +345,8 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             signal,
             body: JSON.stringify({
               model,
-              temperature: 0.55,
-              max_tokens: 240,
+              temperature: 0.35,
+              max_tokens: 200,
               messages: [
                 { role: 'system', content: systemPrompt },
                 ...historyRef.current.slice(-4),
@@ -491,7 +460,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       const systemPrompt = [
         `CRITICAL IDENTITY RULE: You are an AI clone representing ${PROFILE.name}, whose nickname is "Tyagi".`,
         `ALWAYS refer to ${PROFILE.name} in the THIRD PERSON as "Tyagi" (NEVER say "I built", "I studied", "my project", or "I am Sneha"). Example: "Tyagi built AudioTruth...", "Tyagi cleared CBSE Math in two months..."`,
-        `Tone: Natural, articulate, confident, calm AI engineer. No slang, no exaggerated hype.`,
+        `Tone: Calm, heavy, composed, understated. Measured pacing, zero excitement, zero exclamation marks, zero hype or slang.`,
         `Technical depth: Fluent in AI/ML, RAG, Vector DBs, MCP, multi-agent systems, FastAPI, Docker/k3s, cloud, and DSA (C++, Big-O complexity, graphs, DP, trees).`,
         langRule,
         walkthroughNote,
@@ -556,16 +525,18 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
           else interim += text;
         }
 
+        // NEVER listen to or trigger on the clone's own speaker output
+        if (statusRef.current === 'SPEAKING' || statusRef.current === 'THINKING') {
+          return;
+        }
+
         const meaningfulInterim = interim.trim();
-        if (meaningfulInterim.length >= 2) {
-          if (statusRef.current === 'SPEAKING' || statusRef.current === 'THINKING') {
-            interruptForBargeIn();
-          }
+        if (meaningfulInterim.length >= 2 && !isEchoOfClone(meaningfulInterim)) {
           setInterimText(meaningfulInterim);
         }
 
         const cleanedFinal = finalTranscript.trim();
-        if (cleanedFinal.length >= 2) {
+        if (cleanedFinal.length >= 2 && !isEchoOfClone(cleanedFinal)) {
           setInterimText('');
           void askClone(cleanedFinal);
         }
@@ -583,15 +554,15 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       };
 
       rec.onend = () => {
-        if (micOnRef.current) {
+        if (micOnRef.current && statusRef.current !== 'SPEAKING' && statusRef.current !== 'THINKING') {
           window.setTimeout(() => {
-            if (!micOnRef.current) return;
+            if (!micOnRef.current || statusRef.current === 'SPEAKING' || statusRef.current === 'THINKING') return;
             try {
               rec.start();
             } catch {
               // ignore restart race
             }
-          }, 150);
+          }, 250);
         }
       };
 
@@ -625,22 +596,42 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const toggleMic = () => {
     playClick(580);
+    // Manual barge-in: if clone is speaking/thinking, tapping MIC cuts it off and starts listening
+    if (statusRef.current === 'SPEAKING' || statusRef.current === 'THINKING') {
+      interruptForBargeIn();
+      if (!micOn) startContinuousMic();
+      else {
+        try {
+          recognitionRef.current?.start();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
     if (micOn) stopContinuousMic();
     else startContinuousMic();
   };
 
+  const introSpokenRef = useRef(false);
   useEffect(() => {
     inputRef.current?.focus();
+    if (!introSpokenRef.current) {
+      introSpokenRef.current = true;
+      setStatus('SPEAKING');
+      void speak(INTRO_MONOLOGUE, 'english');
+    }
     return () => {
       stopContinuousMic();
       stopAllAudio();
       if (abortControllerRef.current) abortControllerRef.current.abort();
     };
-  }, [stopContinuousMic, stopAllAudio]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const wrapperClass =
     mode === 'overlay'
-      ? 'fixed inset-0 lg:left-[252px] z-50 flex flex-col justify-between bg-[#08090A]'
+      ? 'relative w-full min-h-[100svh] flex flex-col justify-between bg-[#08090A]'
       : 'absolute inset-0 z-20 flex flex-col justify-between bg-[#08090A]';
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -745,68 +736,23 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         </div>
       </div>
 
-      {/* Center Clone — Stiff body anchored at neck, NO rectangular background box */}
-      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-4">
-        <div
-          className="relative flex items-center justify-center"
-          style={{
-            WebkitMaskImage:
-              'radial-gradient(ellipse 68% 76% at 50% 48%, black 58%, transparent 100%)',
-            maskImage:
-              'radial-gradient(ellipse 68% 76% at 50% 48%, black 58%, transparent 100%)',
-          }}
-        >
-          {/* Neck rotation wrapper: anchored at base of neck so body stays stiff */}
-          <div
-            ref={neckRef}
-            className="relative will-change-transform"
-            style={{ transformOrigin: '50% 90%' }}
-          >
-            {/* Head speaking wrapper: stays STILL unless SPEAKING */}
-            <div
-              ref={headSpeakRef}
-              className="relative will-change-transform"
-              style={{ transformOrigin: '50% 72%' }}
-            >
-              <img
-                src="/clone-head.png"
-                alt="Tyagi iridescent 3D AI clone"
-                className="relative h-[260px] w-[260px] select-none object-contain mix-blend-screen sm:h-[340px] sm:w-[340px] lg:h-[400px] lg:w-[400px]"
-              />
-
-              {/* Subtle gaze-tracking eye highlights */}
-              <div
-                className="pointer-events-none absolute left-[38%] top-[43%] flex h-3 w-3 items-center justify-center"
-                aria-hidden="true"
-              >
-                <span
-                  ref={eyeLeftRef}
-                  className="h-1.5 w-1.5 rounded-full bg-cyan-200/70 blur-[0.8px] transition-transform duration-75"
-                />
-              </div>
-              <div
-                className="pointer-events-none absolute left-[59%] top-[43%] flex h-3 w-3 items-center justify-center"
-                aria-hidden="true"
-              >
-                <span
-                  ref={eyeRightRef}
-                  className="h-1.5 w-1.5 rounded-full bg-cyan-200/70 blur-[0.8px] transition-transform duration-75"
-                />
-              </div>
-
-              {/* Subtle lip articulation bar synced with speaking cadence */}
-              <div
-                className="pointer-events-none absolute left-1/2 top-[67.5%] -translate-x-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              >
-                <div
-                  ref={mouthRef}
-                  className="rounded-full bg-gradient-to-b from-cyan-100/80 via-black/90 to-emerald-200/50 transition-opacity duration-150"
-                  style={{ height: '2px', width: '28px', opacity: 0 }}
-                />
-              </div>
-            </div>
-          </div>
+      {/* Center Obsidian-Chrome Sculpted Clone Bust (seamless over stars & waves) */}
+      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-2">
+        <div className="relative flex items-center justify-center">
+          <img
+            src="/clone-head.png"
+            alt="Tyagi obsidian-chrome AI clone"
+            className={`relative h-[260px] w-[260px] select-none object-contain sm:h-[320px] sm:w-[320px] lg:h-[360px] lg:w-[360px] transition-transform duration-300 ${
+              status === 'SPEAKING' ? 'scale-[1.015]' : 'scale-100'
+            }`}
+            style={{
+              mixBlendMode: 'screen',
+              WebkitMaskImage:
+                'radial-gradient(ellipse 70% 78% at 50% 48%, black 60%, transparent 100%)',
+              maskImage:
+                'radial-gradient(ellipse 70% 78% at 50% 48%, black 60%, transparent 100%)',
+            }}
+          />
         </div>
 
         {/* Live Barge-In Transcript or Mic Error */}

@@ -28,6 +28,7 @@ const AppShell: React.FC = () => {
       <ScrollToTop />
       <Sidebar />
       <main className="lg:pl-[252px]">
+        {cloneOpen && <CloneTerminal mode="overlay" />}
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/case-study/:slug" element={<CaseStudyPage />} />
@@ -39,7 +40,6 @@ const AppShell: React.FC = () => {
         </Routes>
       </main>
 
-      {cloneOpen && <CloneTerminal mode="overlay" />}
       <DeckOverlay />
       <LightboxModal />
       <ResumeModal />
