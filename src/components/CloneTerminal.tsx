@@ -322,6 +322,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    statusRef.current = 'LISTENING';
     setStatus('LISTENING');
   }, [stopAllAudio]);
 
@@ -423,10 +424,15 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       proc.connect(ctx.destination);
       pcmNodeRef.current = proc;
 
+      const preRoll: Float32Array[] = [];
       proc.onaudioprocess = (ev) => {
-        if (isRecordingUtteranceRef.current && micOnRef.current) {
-          const ch = ev.inputBuffer.getChannelData(0);
-          pcmSamplesRef.current.push(new Float32Array(ch));
+        if (!micOnRef.current) return;
+        const ch = new Float32Array(ev.inputBuffer.getChannelData(0));
+        if (isRecordingUtteranceRef.current) {
+          pcmSamplesRef.current.push(ch);
+        } else {
+          preRoll.push(ch);
+          if (preRoll.length > 3) preRoll.shift();
         }
       };
 
@@ -437,7 +443,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
       const beginUtterance = () => {
         if (!useSarvamStt || isRecordingUtteranceRef.current || sttBusyRef.current) return;
-        pcmSamplesRef.current = [];
+        // Include pre-roll chunks so the first syllable of a barge-in is never clipped
+        pcmSamplesRef.current = preRoll.slice();
+        preRoll.length = 0;
         isRecordingUtteranceRef.current = true;
         recStartAt = performance.now();
         silenceSince = 0;
@@ -494,13 +502,14 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
           micLevelBarRef.current.style.width = `${Math.min(100, rms * 650).toFixed(0)}%`;
         }
 
-        // Hardware-AEC-filtered human voice spike triggers instant barge-in while clone speaks
-        if (statusRef.current === 'SPEAKING') {
-          if (rms > 0.085) {
+        // Hardware-AEC-filtered human voice spike triggers instant barge-in while clone speaks or thinks
+        if (statusRef.current === 'SPEAKING' || statusRef.current === 'THINKING') {
+          if (rms > 0.032) {
             if (!loudSince) loudSince = now;
-            else if (now - loudSince > 220) {
+            else if (now - loudSince > 140) {
               loudSince = 0;
               interruptForBargeIn();
+              statusRef.current = 'LISTENING';
               if (useSarvamStt) beginUtterance();
               else {
                 try {
