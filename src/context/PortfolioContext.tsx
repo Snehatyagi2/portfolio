@@ -38,36 +38,10 @@ export function buildIntroMonologue(): string {
   return `This is Tyagi's clone—built from her code, her stack, and a calm amount of caffeine. I can walk you through her projects like AudioTruth or DocuQuery, break down her DSA and AI fundamentals, answer in English, Hindi, or Hinglish, and handle interruptions without taking it personally. ${fact} Ask away.`;
 }
 
-function speakIntroSynchronously(text: string): SpeechSynthesisUtterance | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    const voices = window.speechSynthesis.getVoices();
-    const isNotFemale = (name: string) =>
-      !/zira|aria|jenny|neerja|swara|heera|samantha|victoria|karen|susan|hazel|catherine|kalpana|lekha|female|^google us english$/i.test(
-        name
-      );
-    const maleVoice =
-      voices.find(
-        (v) =>
-          /google uk english male|microsoft david|microsoft mark|microsoft george|microsoft ravi|microsoft prabhat|rishi|daniel|alex|fred|male/i.test(
-            v.name
-          ) && isNotFemale(v.name)
-      ) ||
-      voices.find((v) => /^en/i.test(v.lang) && isNotFemale(v.name)) ||
-      voices.find((v) => /^en/i.test(v.lang));
-    if (maleVoice) utter.voice = maleVoice;
-    utter.lang = 'en-GB';
-    utter.rate = 0.9;
-    utter.pitch = 0.72;
-    window.speechSynthesis.resume();
-    window.speechSynthesis.speak(utter);
-    window.speechSynthesis.resume();
-    return utter;
-  } catch {
-    return null;
-  }
+function speakIntroSynchronously(_text: string): SpeechSynthesisUtterance | null {
+  // Let CloneTerminal speak via Sarvam AI bulbul:v3 ("aditya" calm male voice) so the entire
+  // listening / thinking / speaking pipeline runs consistently through Sarvam.
+  return null;
 }
 
 interface PortfolioContextValue {

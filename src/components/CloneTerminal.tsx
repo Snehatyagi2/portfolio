@@ -4,6 +4,7 @@ import { Mic, MicOff, X, Send, Volume2, VolumeX, ArrowRight, ExternalLink } from
 import { PROFILE } from '../data/portfolioData';
 import { usePortfolio } from '../context/PortfolioContext';
 import { HeroWaveCanvas } from './HeroWaveCanvas';
+import { encodeWav } from '../utils/wavEncoder';
 import {
   detectLanguage,
   detectProjectWalkthrough,
@@ -137,11 +138,14 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const vadStreamRef = useRef<MediaStream | null>(null);
   const vadCtxRef = useRef<AudioContext | null>(null);
   const vadRafRef = useRef<number | null>(null);
-  const mediaRecRef = useRef<MediaRecorder | null>(null);
-  const recChunksRef = useRef<Blob[]>([]);
+  const pcmNodeRef = useRef<ScriptProcessorNode | null>(null);
+  const pcmSamplesRef = useRef<Float32Array[]>([]);
+  const pcmSampleRateRef = useRef<number>(44100);
+  const micLevelBarRef = useRef<HTMLDivElement | null>(null);
   const isRecordingUtteranceRef = useRef(false);
   const sttBusyRef = useRef(false);
   const askCloneRef = useRef<(query: string) => Promise<void>>(async () => {});
+  const finishUtteranceRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     statusRef.current = status;
@@ -321,13 +325,12 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     setStatus('LISTENING');
   }, [stopAllAudio]);
 
-  const transcribeWithSarvam = useCallback(async (audioBlob: Blob): Promise<string | null> => {
+  const transcribeWithSarvam = useCallback(async (wavBlob: Blob): Promise<string | null> => {
     const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
-    if (!sarvamKey || audioBlob.size < 600) return null;
+    if (!sarvamKey || wavBlob.size < 4000) return null;
     try {
       const form = new FormData();
-      const ext = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
-      form.append('file', audioBlob, `utterance.${ext}`);
+      form.append('file', wavBlob, 'utterance.wav');
       form.append('model', 'saaras:v4');
       form.append('mode', 'codemix');
       form.append('language_code', 'unknown');
@@ -357,15 +360,15 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const stopVadMonitor = useCallback(() => {
     isRecordingUtteranceRef.current = false;
-    if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+    pcmSamplesRef.current = [];
+    if (pcmNodeRef.current) {
       try {
-        mediaRecRef.current.stop();
+        pcmNodeRef.current.disconnect();
       } catch {
         // ignore
       }
+      pcmNodeRef.current = null;
     }
-    mediaRecRef.current = null;
-    recChunksRef.current = [];
     if (vadRafRef.current) {
       cancelAnimationFrame(vadRafRef.current);
       vadRafRef.current = null;
@@ -378,13 +381,13 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       void vadCtxRef.current.close();
       vadCtxRef.current = null;
     }
+    if (micLevelBarRef.current) micLevelBarRef.current.style.width = '0%';
   }, []);
 
   const startVadMonitor = useCallback(async () => {
     stopVadMonitor();
     if (!navigator.mediaDevices?.getUserMedia) return;
-    const useSarvamStt =
-      Boolean(import.meta.env.VITE_SARVAM_API_KEY) && typeof MediaRecorder !== 'undefined';
+    const useSarvamStt = Boolean(import.meta.env.VITE_SARVAM_API_KEY);
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -400,16 +403,33 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       }
       vadStreamRef.current = stream;
       const AudioCtx =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
       vadCtxRef.current = ctx;
+      pcmSampleRateRef.current = ctx.sampleRate || 44100;
+
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       src.connect(analyser);
+
+      // Capture raw PCM Float32 samples so we send a clean 16kHz mono .wav straight to Sarvam saaras:v4
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      pcmNodeRef.current = proc;
+
+      proc.onaudioprocess = (ev) => {
+        if (isRecordingUtteranceRef.current && micOnRef.current) {
+          const ch = ev.inputBuffer.getChannelData(0);
+          pcmSamplesRef.current.push(new Float32Array(ch));
+        }
+      };
+
       const data = new Uint8Array(analyser.fftSize);
       let loudSince = 0;
       let silenceSince = 0;
@@ -417,66 +437,46 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
       const beginUtterance = () => {
         if (!useSarvamStt || isRecordingUtteranceRef.current || sttBusyRef.current) return;
-        try {
-          const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-            ? 'audio/webm;codecs=opus'
-            : MediaRecorder.isTypeSupported('audio/webm')
-            ? 'audio/webm'
-            : '';
-          const mr = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
-          recChunksRef.current = [];
-          isRecordingUtteranceRef.current = true;
-          recStartAt = performance.now();
-          silenceSince = 0;
-          setInterimText('Listening (Sarvam saaras:v4)…');
-
-          mr.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
-          };
-          mr.onstop = async () => {
-            isRecordingUtteranceRef.current = false;
-            const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
-            recChunksRef.current = [];
-            if (!micOnRef.current || blob.size < 600) {
-              setInterimText('');
-              return;
-            }
-            sttBusyRef.current = true;
-            setInterimText('Transcribing with Sarvam…');
-            const text = await transcribeWithSarvam(blob);
-            sttBusyRef.current = false;
-            if (!text) {
-              setInterimText('Didn’t catch that — try speaking slightly louder.');
-              window.setTimeout(() => {
-                if (micOnRef.current && !sttBusyRef.current && !isRecordingUtteranceRef.current) {
-                  setInterimText('');
-                }
-              }, 1800);
-              return;
-            }
-            if (isEchoOfClone(text)) {
-              setInterimText('');
-              return;
-            }
-            setInterimText(`Heard: "${text}"`);
-            void askCloneRef.current(text);
-          };
-          mr.start();
-          mediaRecRef.current = mr;
-        } catch (err) {
-          console.warn('MediaRecorder start failed:', err);
-          isRecordingUtteranceRef.current = false;
-        }
+        pcmSamplesRef.current = [];
+        isRecordingUtteranceRef.current = true;
+        recStartAt = performance.now();
+        silenceSince = 0;
+        setInterimText('Listening (Sarvam saaras:v4)…');
       };
 
-      const finishUtterance = () => {
-        if (mediaRecRef.current && mediaRecRef.current.state === 'recording') {
-          try {
-            mediaRecRef.current.stop();
-          } catch {
-            isRecordingUtteranceRef.current = false;
-          }
+      const finishUtterance = async () => {
+        if (!isRecordingUtteranceRef.current) return;
+        isRecordingUtteranceRef.current = false;
+        const captured = pcmSamplesRef.current;
+        pcmSamplesRef.current = [];
+        if (!micOnRef.current || captured.length < 3) {
+          setInterimText('');
+          return;
         }
+        const wavBlob = encodeWav(captured, pcmSampleRateRef.current, 16000);
+        sttBusyRef.current = true;
+        setInterimText('Transcribing with Sarvam…');
+        const text = await transcribeWithSarvam(wavBlob);
+        sttBusyRef.current = false;
+        if (!text) {
+          setInterimText('Didn’t catch that — speak closer or click MIC to retry.');
+          window.setTimeout(() => {
+            if (micOnRef.current && !sttBusyRef.current && !isRecordingUtteranceRef.current) {
+              setInterimText('');
+            }
+          }, 2200);
+          return;
+        }
+        if (isEchoOfClone(text)) {
+          setInterimText('');
+          return;
+        }
+        setInterimText(`Heard: "${text}"`);
+        void askCloneRef.current(text);
+      };
+
+      finishUtteranceRef.current = () => {
+        void finishUtterance();
       };
 
       const tick = () => {
@@ -490,9 +490,13 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         const rms = Math.sqrt(sum / data.length);
         const now = performance.now();
 
+        if (micLevelBarRef.current) {
+          micLevelBarRef.current.style.width = `${Math.min(100, rms * 650).toFixed(0)}%`;
+        }
+
         // Hardware-AEC-filtered human voice spike triggers instant barge-in while clone speaks
         if (statusRef.current === 'SPEAKING') {
-          if (rms > 0.08) {
+          if (rms > 0.085) {
             if (!loudSince) loudSince = now;
             else if (now - loudSince > 220) {
               loudSince = 0;
@@ -511,7 +515,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
           }
         } else if (useSarvamStt && (statusRef.current === 'LISTENING' || statusRef.current === 'IDLE')) {
           if (!isRecordingUtteranceRef.current) {
-            if (rms > 0.018 && !sttBusyRef.current) {
+            if (rms > 0.015 && !sttBusyRef.current) {
               setStatus('LISTENING');
               beginUtterance();
             }
@@ -522,9 +526,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
               silenceSince = now;
             }
             const timedOut = now - recStartAt > 10000;
-            const spokeAndPaused = silenceSince > 0 && now - silenceSince > 950;
+            const spokeAndPaused = silenceSince > 0 && now - silenceSince > 900;
             if (timedOut || spokeAndPaused) {
-              finishUtterance();
+              void finishUtterance();
             }
           }
         }
@@ -584,11 +588,11 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   );
 
   const speak = useCallback(
-    (
+    async (
       text: string,
       lang: 'hindi' | 'hinglish' | 'english',
-      _signal?: AbortSignal,
-      _instantLocal = true
+      signal?: AbortSignal,
+      _instantLocal = false
     ) => {
       stopAllAudio();
       lastSpokenTextRef.current = text;
@@ -599,8 +603,47 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         return;
       }
 
-      // Zero-latency speech-while-typing: start calm male voice immediately (<50ms)
-      speakBrowserFallback(text, lang);
+      const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
+      if (sarvamKey) {
+        try {
+          const res = await fetch(`${SARVAM_BASE}/text-to-speech`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'api-subscription-key': sarvamKey,
+            },
+            signal,
+            body: JSON.stringify({
+              text: text.slice(0, 750),
+              language_code: lang === 'english' ? 'en-IN' : 'hi-IN',
+              model: 'bulbul:v3',
+              speaker: 'aditya',
+              pace: 0.92,
+              speech_sample_rate: 24000,
+            }),
+          });
+          if (signal?.aborted) return;
+          if (res.ok) {
+            const data = await res.json();
+            const b64 = data?.audios?.[0];
+            if (b64) {
+              const audio = new Audio(`data:audio/wav;base64,${b64}`);
+              audioRef.current = audio;
+              audio.onended = () => resumeRecAfterSpeaking();
+              audio.onerror = () => speakBrowserFallback(text, lang);
+              await audio.play();
+              return;
+            }
+          }
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') return;
+          console.warn('Sarvam TTS fallback:', err);
+        }
+      }
+
+      if (!signal?.aborted) {
+        speakBrowserFallback(text, lang);
+      }
     },
     [stopAllAudio, pauseRecForSpeaking, resumeRecAfterSpeaking, speakBrowserFallback]
   );
@@ -1146,6 +1189,26 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             </div>
           </div>
         </div>
+
+        {/* Live Mic Volume Meter when MIC ON */}
+        {micOn && (
+          <div className="mt-2 flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] text-emerald-200">
+            <span>MIC</span>
+            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-white/10">
+              <div
+                ref={micLevelBarRef}
+                className="h-full w-0 rounded-full bg-emerald-400 transition-[width] duration-75"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => finishUtteranceRef.current()}
+              className="underline hover:text-white"
+            >
+              Send now
+            </button>
+          </div>
+        )}
 
         {/* Live Barge-In Transcript or Mic Error */}
         {interimText && (
