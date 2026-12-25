@@ -137,6 +137,11 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const vadStreamRef = useRef<MediaStream | null>(null);
   const vadCtxRef = useRef<AudioContext | null>(null);
   const vadRafRef = useRef<number | null>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const isRecordingUtteranceRef = useRef(false);
+  const sttBusyRef = useRef(false);
+  const askCloneRef = useRef<(query: string) => Promise<void>>(async () => {});
 
   useEffect(() => {
     statusRef.current = status;
@@ -316,7 +321,48 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     setStatus('LISTENING');
   }, [stopAllAudio]);
 
+  const transcribeWithSarvam = useCallback(async (audioBlob: Blob): Promise<string | null> => {
+    const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
+    if (!sarvamKey || audioBlob.size < 1800) return null;
+    try {
+      const form = new FormData();
+      const ext = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
+      form.append('file', audioBlob, `utterance.${ext}`);
+      form.append('model', 'saaras:v4');
+      form.append('mode', 'codemix');
+      form.append('language_code', 'unknown');
+
+      const res = await fetch(`${SARVAM_BASE}/speech-to-text`, {
+        method: 'POST',
+        headers: {
+          'api-subscription-key': sarvamKey,
+        },
+        body: form,
+      });
+      if (!res.ok) {
+        console.warn('Sarvam STT status:', res.status);
+        return null;
+      }
+      const data = await res.json();
+      const transcript = typeof data?.transcript === 'string' ? data.transcript.trim() : '';
+      return transcript || null;
+    } catch (err) {
+      console.warn('Sarvam STT error:', err);
+      return null;
+    }
+  }, []);
+
   const stopVadMonitor = useCallback(() => {
+    isRecordingUtteranceRef.current = false;
+    if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+      try {
+        mediaRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    mediaRecRef.current = null;
+    recChunksRef.current = [];
     if (vadRafRef.current) {
       cancelAnimationFrame(vadRafRef.current);
       vadRafRef.current = null;
@@ -334,6 +380,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const startVadMonitor = useCallback(async () => {
     stopVadMonitor();
     if (!navigator.mediaDevices?.getUserMedia) return;
+    const useSarvamStt =
+      Boolean(import.meta.env.VITE_SARVAM_API_KEY) && typeof MediaRecorder !== 'undefined';
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -357,6 +406,61 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       src.connect(analyser);
       const data = new Uint8Array(analyser.fftSize);
       let loudSince = 0;
+      let silenceSince = 0;
+      let recStartAt = 0;
+
+      const beginUtterance = () => {
+        if (!useSarvamStt || isRecordingUtteranceRef.current || sttBusyRef.current) return;
+        try {
+          const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : '';
+          const mr = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
+          recChunksRef.current = [];
+          isRecordingUtteranceRef.current = true;
+          recStartAt = performance.now();
+          silenceSince = 0;
+          setInterimText('Listening (Sarvam saaras:v4)…');
+
+          mr.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
+          };
+          mr.onstop = async () => {
+            isRecordingUtteranceRef.current = false;
+            const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+            recChunksRef.current = [];
+            if (!micOnRef.current || blob.size < 1800) {
+              setInterimText('');
+              return;
+            }
+            sttBusyRef.current = true;
+            setInterimText('Transcribing with Sarvam…');
+            const text = await transcribeWithSarvam(blob);
+            sttBusyRef.current = false;
+            setInterimText('');
+            if (text && text.length >= 2 && !isEchoOfClone(text)) {
+              void askCloneRef.current(text);
+            }
+          };
+          mr.start();
+          mediaRecRef.current = mr;
+        } catch (err) {
+          console.warn('MediaRecorder start failed:', err);
+          isRecordingUtteranceRef.current = false;
+        }
+      };
+
+      const finishUtterance = () => {
+        if (mediaRecRef.current && mediaRecRef.current.state === 'recording') {
+          try {
+            mediaRecRef.current.stop();
+          } catch {
+            isRecordingUtteranceRef.current = false;
+          }
+        }
+      };
 
       const tick = () => {
         if (!micOnRef.current) return;
@@ -367,28 +471,55 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
           sum += v * v;
         }
         const rms = Math.sqrt(sum / data.length);
+        const now = performance.now();
+
         // Hardware-AEC-filtered human voice spike triggers instant barge-in while clone speaks
-        if (statusRef.current === 'SPEAKING' && rms > 0.11) {
-          if (!loudSince) loudSince = performance.now();
-          else if (performance.now() - loudSince > 220) {
+        if (statusRef.current === 'SPEAKING') {
+          if (rms > 0.11) {
+            if (!loudSince) loudSince = now;
+            else if (now - loudSince > 220) {
+              loudSince = 0;
+              interruptForBargeIn();
+              if (useSarvamStt) beginUtterance();
+              else {
+                try {
+                  recognitionRef.current?.start();
+                } catch {
+                  // already active
+                }
+              }
+            }
+          } else {
             loudSince = 0;
-            interruptForBargeIn();
-            try {
-              recognitionRef.current?.start();
-            } catch {
-              // already active
+          }
+        } else if (useSarvamStt && statusRef.current === 'LISTENING') {
+          if (!isRecordingUtteranceRef.current) {
+            if (rms > 0.045) {
+              beginUtterance();
+            }
+          } else {
+            if (rms > 0.032) {
+              silenceSince = 0;
+            } else if (!silenceSince) {
+              silenceSince = now;
+            }
+            const timedOut = now - recStartAt > 10000;
+            const spokeAndPaused = silenceSince > 0 && now - silenceSince > 950;
+            if (timedOut || spokeAndPaused) {
+              finishUtterance();
             }
           }
-        } else {
-          loudSince = 0;
         }
+
         vadRafRef.current = requestAnimationFrame(tick);
       };
       vadRafRef.current = requestAnimationFrame(tick);
     } catch {
-      // VAD optional; SpeechRecognition still works
+      setMicHint('Microphone permission denied or unavailable.');
+      setMicOn(false);
+      micOnRef.current = false;
     }
-  }, [stopVadMonitor, interruptForBargeIn]);
+  }, [stopVadMonitor, interruptForBargeIn, transcribeWithSarvam, isEchoOfClone]);
 
   const speakBrowserFallback = useCallback(
     (text: string, lang: 'hindi' | 'hinglish' | 'english') => {
@@ -651,8 +782,22 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     [playClick, stopAllAudio, navigate, askSarvamLLM, askGeminiFallback, speak]
   );
 
+  useEffect(() => {
+    askCloneRef.current = askClone;
+  }, [askClone]);
+
   // Persistent hands-free microphone with true barge-in
   const startContinuousMic = useCallback(() => {
+    const hasSarvamKey = Boolean(import.meta.env.VITE_SARVAM_API_KEY);
+    if (hasSarvamKey && typeof MediaRecorder !== 'undefined') {
+      setMicHint('');
+      setMicOn(true);
+      micOnRef.current = true;
+      void startVadMonitor();
+      if (statusRef.current === 'IDLE') setStatus('LISTENING');
+      return;
+    }
+
     const win = window as unknown as {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
       webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
