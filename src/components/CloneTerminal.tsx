@@ -67,7 +67,7 @@ function getLocalFallbackAnswer(query: string, lang: 'hindi' | 'hinglish' | 'eng
   return chunks[0]?.content || PROFILE.heroStatement;
 }
 
-const SARVAM_BASE = import.meta.env.DEV ? '/api/sarvam' : 'https://api.sarvam.ai';
+const SARVAM_BASE = '/api/sarvam';
 
 interface BrowserSpeechRecognition {
   lang: string;
