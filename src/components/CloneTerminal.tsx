@@ -102,6 +102,12 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const [input, setInput] = useState('');
 
   const pointerTargetRef = useRef({ nx: 0, ny: 0 });
+  const pointerSmoothRef = useRef({ nx: 0, ny: 0 });
+  const neckLayerRef = useRef<HTMLDivElement | null>(null);
+  const faceLayerRef = useRef<HTMLDivElement | null>(null);
+  const mouthLayerRef = useRef<HTMLDivElement | null>(null);
+  const leftLidRef = useRef<HTMLDivElement | null>(null);
+  const rightLidRef = useRef<HTMLDivElement | null>(null);
   const statusRef = useRef<'IDLE' | 'LISTENING' | 'THINKING' | 'SPEAKING'>('IDLE');
   const micOnRef = useRef(false);
   const voiceEnabledRef = useRef(true);
@@ -139,6 +145,89 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     return () => {
       window.speechSynthesis.onvoiceschanged = null;
     };
+  }, []);
+
+  // Natural 3-layer human motion loop:
+  // - Shoulders layer stays 100% STILL (zero movement, zero floating)
+  // - Neck layer smoothly tracks cursor yaw/tilt
+  // - Face/head layer nods & tilts naturally while SPEAKING + tracks cursor softly when idle
+  // - Lips articulate with multi-harmonic syllable cadence while SPEAKING
+  // - Eyelids blink naturally every 2–4 seconds
+  useEffect(() => {
+    let rafId = 0;
+    const start = performance.now();
+    let blinkVal = 0;
+    let blinkStart = -1;
+    let doubleBlink = false;
+    let nextBlink = performance.now() + 2300 + Math.random() * 1400;
+
+    const animate = (now: number) => {
+      const t = (now - start) / 1000;
+      const cur = pointerSmoothRef.current;
+      const tgt = pointerTargetRef.current;
+      cur.nx += (tgt.nx - cur.nx) * 0.07;
+      cur.ny += (tgt.ny - cur.ny) * 0.07;
+
+      const isSpeaking = statusRef.current === 'SPEAKING';
+
+      // Natural human blink every 2–4s (~155ms close-open)
+      if (blinkStart < 0 && now >= nextBlink) {
+        blinkStart = now;
+        doubleBlink = Math.random() < 0.18;
+      }
+      if (blinkStart >= 0) {
+        const dt = (now - blinkStart) / 1000;
+        if (dt <= 0.155) {
+          blinkVal = Math.sin((dt / 0.155) * Math.PI);
+        } else {
+          blinkVal = 0;
+          blinkStart = -1;
+          nextBlink = doubleBlink ? now + 200 : now + 2000 + Math.random() * 2000;
+          doubleBlink = false;
+        }
+      }
+      if (leftLidRef.current) leftLidRef.current.style.transform = `scaleY(${blinkVal.toFixed(3)})`;
+      if (rightLidRef.current) rightLidRef.current.style.transform = `scaleY(${blinkVal.toFixed(3)})`;
+
+      // Neck follows cursor gently (shoulders underneath never move)
+      const neckYaw = isSpeaking ? Math.sin(t * 0.9) * 3.0 + cur.nx * 5.0 : cur.nx * 8.5;
+      const neckRoll = isSpeaking ? Math.sin(t * 1.4) * 1.2 + cur.nx * 1.4 : cur.nx * 2.2;
+      if (neckLayerRef.current) {
+        neckLayerRef.current.style.transform = `perspective(900px) rotateY(${neckYaw.toFixed(2)}deg) rotateZ(${neckRoll.toFixed(2)}deg)`;
+      }
+
+      // Head/face: calm tracking when idle, subtle human speech cadence while talking
+      const headNod = isSpeaking ? Math.sin(t * 4.2) * 2.6 + Math.sin(t * 2.1) * 1.4 : -cur.ny * 4.5;
+      const headYaw = isSpeaking ? Math.sin(t * 1.3) * 3.6 + cur.nx * 4.5 : cur.nx * 10.5;
+      const headTilt = isSpeaking ? Math.sin(t * 1.75) * 1.9 : cur.nx * 1.6;
+      if (faceLayerRef.current) {
+        faceLayerRef.current.style.transform = `perspective(900px) rotateX(${headNod.toFixed(2)}deg) rotateY(${headYaw.toFixed(2)}deg) rotateZ(${headTilt.toFixed(2)}deg)`;
+      }
+
+      // Lips articulate naturally while speaking, closed cleanly when silent
+      if (mouthLayerRef.current) {
+        if (isSpeaking) {
+          const syllable = Math.max(
+            0,
+            Math.sin(t * 10.5) * 0.55 + Math.sin(t * 16.2) * 0.25 + Math.sin(t * 4.4) * 0.3
+          );
+          const openH = 1.5 + syllable * 9.5;
+          const openW = 34 - syllable * 6;
+          mouthLayerRef.current.style.height = `${openH.toFixed(1)}px`;
+          mouthLayerRef.current.style.width = `${openW.toFixed(1)}px`;
+          mouthLayerRef.current.style.opacity = `${(0.55 + syllable * 0.42).toFixed(2)}`;
+        } else {
+          mouthLayerRef.current.style.height = '1px';
+          mouthLayerRef.current.style.width = '30px';
+          mouthLayerRef.current.style.opacity = '0';
+        }
+      }
+
+      rafId = requestAnimationFrame(animate);
+    };
+
+    rafId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
   const pauseRecForSpeaking = useCallback(() => {
@@ -736,23 +825,69 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         </div>
       </div>
 
-      {/* Center Obsidian-Chrome Sculpted Clone Bust (seamless over stars & waves) */}
+      {/* Center 3-Layer Transparent Obsidian-Chrome Bust (ZERO square bg, stiff shoulders, moving neck/head/lips/blink) */}
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-2">
-        <div className="relative flex items-center justify-center">
+        <div className="relative h-[280px] w-[240px] select-none sm:h-[340px] sm:w-[290px] lg:h-[390px] lg:w-[330px]">
+          {/* Layer 1: Stiff shoulders / collarbones — NEVER moves */}
           <img
-            src="/clone-head.png"
-            alt="Tyagi obsidian-chrome AI clone"
-            className={`relative h-[260px] w-[260px] select-none object-contain sm:h-[320px] sm:w-[320px] lg:h-[360px] lg:w-[360px] transition-transform duration-300 ${
-              status === 'SPEAKING' ? 'scale-[1.015]' : 'scale-100'
-            }`}
-            style={{
-              mixBlendMode: 'screen',
-              WebkitMaskImage:
-                'radial-gradient(ellipse 70% 78% at 50% 48%, black 60%, transparent 100%)',
-              maskImage:
-                'radial-gradient(ellipse 70% 78% at 50% 48%, black 60%, transparent 100%)',
-            }}
+            src="/clone-shoulders.png"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-contain"
           />
+
+          {/* Layer 2: Neck — subtly pivots to follow cursor */}
+          <div
+            ref={neckLayerRef}
+            className="pointer-events-none absolute inset-0 will-change-transform"
+            style={{ transformOrigin: '50% 80%' }}
+          >
+            <img
+              src="/clone-neck.png"
+              alt=""
+              aria-hidden="true"
+              className="h-full w-full object-contain"
+            />
+          </div>
+
+          {/* Layer 3: Head + Face + Blinking Eyes + Articulating Lips */}
+          <div
+            ref={faceLayerRef}
+            className="pointer-events-none absolute inset-0 will-change-transform"
+            style={{ transformOrigin: '50% 62%' }}
+          >
+            <img
+              src="/clone-face.png"
+              alt="Tyagi obsidian-chrome AI clone"
+              className="h-full w-full object-contain"
+            />
+
+            {/* Natural blinking dark-chrome eyelids */}
+            <div
+              ref={leftLidRef}
+              aria-hidden="true"
+              className="absolute left-[34.5%] top-[32.8%] h-[4.8%] w-[10.5%] origin-top rounded-full bg-[#090b0f]/95"
+              style={{ transform: 'scaleY(0)' }}
+            />
+            <div
+              ref={rightLidRef}
+              aria-hidden="true"
+              className="absolute left-[55%] top-[32.8%] h-[4.8%] w-[10.5%] origin-top rounded-full bg-[#090b0f]/95"
+              style={{ transform: 'scaleY(0)' }}
+            />
+
+            {/* Realistic articulated mouth aperture aligned to bust lips */}
+            <div
+              aria-hidden="true"
+              className="absolute left-1/2 top-[51.5%] -translate-x-1/2 -translate-y-1/2"
+            >
+              <div
+                ref={mouthLayerRef}
+                className="rounded-full bg-[#030406] shadow-[0_1px_5px_rgba(255,255,255,0.22)] transition-opacity duration-100"
+                style={{ height: '1px', width: '30px', opacity: 0 }}
+              />
+            </div>
+          </div>
         </div>
 
         {/* Live Barge-In Transcript or Mic Error */}
