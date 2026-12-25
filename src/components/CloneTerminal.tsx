@@ -122,6 +122,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const lastSpokeEndedAtRef = useRef(0);
   const restartMicTimerRef = useRef<number | null>(null);
   const lastBargeAtRef = useRef(0);
+  const vadStreamRef = useRef<MediaStream | null>(null);
+  const vadCtxRef = useRef<AudioContext | null>(null);
+  const vadRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     statusRef.current = status;
@@ -301,6 +304,80 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     setStatus('LISTENING');
   }, [stopAllAudio]);
 
+  const stopVadMonitor = useCallback(() => {
+    if (vadRafRef.current) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    if (vadStreamRef.current) {
+      vadStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      vadStreamRef.current = null;
+    }
+    if (vadCtxRef.current) {
+      void vadCtxRef.current.close();
+      vadCtxRef.current = null;
+    }
+  }, []);
+
+  const startVadMonitor = useCallback(async () => {
+    stopVadMonitor();
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (!micOnRef.current) {
+        stream.getTracks().forEach((tr) => tr.stop());
+        return;
+      }
+      vadStreamRef.current = stream;
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      vadCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      let loudSince = 0;
+
+      const tick = () => {
+        if (!micOnRef.current) return;
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        // Hardware-AEC-filtered human voice spike triggers instant barge-in while clone speaks
+        if (statusRef.current === 'SPEAKING' && rms > 0.11) {
+          if (!loudSince) loudSince = performance.now();
+          else if (performance.now() - loudSince > 220) {
+            loudSince = 0;
+            interruptForBargeIn();
+            try {
+              recognitionRef.current?.start();
+            } catch {
+              // already active
+            }
+          }
+        } else {
+          loudSince = 0;
+        }
+        vadRafRef.current = requestAnimationFrame(tick);
+      };
+      vadRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      // VAD optional; SpeechRecognition still works
+    }
+  }, [stopVadMonitor, interruptForBargeIn]);
+
   const speakBrowserFallback = useCallback(
     (text: string, lang: 'hindi' | 'hinglish' | 'english') => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -313,19 +390,26 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         const voices = voicesRef.current.length
           ? voicesRef.current
           : window.speechSynthesis.getVoices();
+        const isNotFemale = (name: string) =>
+          !/zira|aria|jenny|neerja|swara|heera|samantha|victoria|karen|susan|hazel|catherine|kalpana|lekha|female|^google us english$/i.test(
+            name
+          );
         const maleVoice =
-          voices.find(
-            (v) =>
-              (lang === 'hindi'
-                ? /hi-IN|hindi|madhur|prabhat|ravi|male/i.test(`${v.name} ${v.lang}`)
-                : /rishi|prabhat|ravi|daniel|david|mark|alex|google uk english male|male/i.test(
-                    `${v.name} ${v.lang}`
-                  )) && /^(en|hi)/i.test(v.lang)
-          ) || voices.find((v) => /^en/i.test(v.lang));
+          voices.find((v) =>
+            lang === 'hindi'
+              ? /hi-IN|hindi/i.test(`${v.name} ${v.lang}`) &&
+                /madhur|prabhat|ravi|hemant|male/i.test(v.name) &&
+                isNotFemale(v.name)
+              : /google uk english male|microsoft david|microsoft mark|microsoft george|microsoft ravi|microsoft prabhat|rishi|daniel|alex|fred|male/i.test(
+                  v.name
+                ) && isNotFemale(v.name)
+          ) ||
+          voices.find((v) => /^en/i.test(v.lang) && isNotFemale(v.name)) ||
+          voices.find((v) => /^en/i.test(v.lang));
         if (maleVoice) utter.voice = maleVoice;
-        utter.lang = lang === 'hindi' ? 'hi-IN' : 'en-IN';
+        utter.lang = lang === 'hindi' ? 'hi-IN' : 'en-GB';
         utter.rate = 0.88;
-        utter.pitch = 0.76;
+        utter.pitch = 0.72;
         utter.onend = () => resumeRecAfterSpeaking();
         utter.onerror = () => resumeRecAfterSpeaking();
         window.speechSynthesis.speak(utter);
@@ -337,13 +421,24 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   );
 
   const speak = useCallback(
-    async (text: string, lang: 'hindi' | 'hinglish' | 'english', signal?: AbortSignal) => {
+    async (
+      text: string,
+      lang: 'hindi' | 'hinglish' | 'english',
+      signal?: AbortSignal,
+      instantLocal = false
+    ) => {
       stopAllAudio();
       lastSpokenTextRef.current = text;
       pauseRecForSpeaking();
 
       if (!voiceEnabledRef.current) {
         resumeRecAfterSpeaking();
+        return;
+      }
+
+      // Zero-latency intro: speak immediately with local calm male voice instead of waiting 2-3s on network
+      if (instantLocal) {
+        speakBrowserFallback(text, lang);
         return;
       }
 
@@ -361,7 +456,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
               text: text.slice(0, 750),
               language_code: lang === 'english' ? 'en-IN' : 'hi-IN',
               model: 'bulbul:v3',
-              speaker: 'shubh',
+              speaker: 'aditya',
               pace: 0.9,
               speech_sample_rate: 24000,
             }),
@@ -659,18 +754,20 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       setMicHint('');
       setMicOn(true);
       micOnRef.current = true;
+      void startVadMonitor();
       if (statusRef.current === 'IDLE') setStatus('LISTENING');
     } catch (err) {
       setMicHint(`Could not start mic: ${(err as Error)?.message || 'unknown error'}`);
       setMicOn(false);
     }
-  }, [interruptForBargeIn, askClone]);
+  }, [interruptForBargeIn, askClone, startVadMonitor]);
 
   const stopContinuousMic = useCallback(() => {
     micOnRef.current = false;
     setMicOn(false);
     setInterimText('');
     setMicHint('');
+    stopVadMonitor();
     if (recognitionRef.current) {
       recognitionRef.current.onend = null;
       try {
@@ -681,7 +778,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       recognitionRef.current = null;
     }
     if (statusRef.current === 'LISTENING') setStatus('IDLE');
-  }, []);
+  }, [stopVadMonitor]);
 
   const toggleMic = () => {
     playClick(580);
@@ -708,7 +805,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     if (!introSpokenRef.current) {
       introSpokenRef.current = true;
       setStatus('SPEAKING');
-      void speak(INTRO_MONOLOGUE, 'english');
+      void speak(INTRO_MONOLOGUE, 'english', undefined, true);
     }
     return () => {
       stopContinuousMic();

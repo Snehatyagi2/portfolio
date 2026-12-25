@@ -79,7 +79,7 @@ export const PROFILE = {
   shortName: 'Tyagi',
   role: 'AI Engineer',
   titleLine: 'AI Engineer · Agents, RAG, Audio Forensics & Voice AI',
-  location: 'Bengaluru, India · Open to Relocate',
+  location: 'Greater Noida, India · Open to Relocate',
   timezone: 'Asia/Kolkata',
   email: 'snehaatyagi2@gmail.com',
   sidebarBio:
@@ -91,6 +91,7 @@ export const PROFILE = {
   socials: [
     { label: 'GitHub', url: 'https://github.com/Snehatyagi2' },
     { label: 'LinkedIn', url: 'https://www.linkedin.com/in/sneha-tyagi-750b31276/' },
+    { label: 'LeetCode (DSA)', url: 'https://leetcode.com/u/Snehaa2/' },
     { label: 'X / Twitter', url: 'https://x.com/snehaatyagi2?s=11' },
     { label: 'AudioTruth Live', url: 'https://audiotruth.vercel.app' },
   ],
@@ -548,7 +549,7 @@ export const CLONE_COMMANDS: CloneCommand[] = [
     command: '/the short version',
     label: '/the short version',
     response:
-      'Plot twist: Tyagi traded pre-med textbooks for PyTorch tensors! Now she’s a 3rd-year CS (AI) student in Bengaluru shipping AudioTruth (live), DocuQuery (AWS + k3s), Guava (MCP token engine), code-red (3-agent security), and voice agents at an AI startup.',
+      'Plot twist: Tyagi traded pre-med textbooks for PyTorch tensors! Now she’s a 3rd-year CS (AI) student in Greater Noida shipping AudioTruth (live), DocuQuery (AWS + k3s), Guava (MCP token engine), code-red (3-agent security), and voice agents at an AI startup.',
   },
   {
     command: '/superpowers',

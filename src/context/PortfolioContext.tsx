@@ -6,12 +6,32 @@ interface LightboxData {
   diagramType?: string;
 }
 
+export interface AmbientTrack {
+  id: number;
+  name: string;
+  notes: number[];
+  stepMs: number;
+  wave: OscillatorType;
+}
+
+export const AMBIENT_TRACKS: AmbientTrack[] = [
+  { id: 0, name: '01 / Midnight Drift', notes: [220.0, 261.63, 329.63, 392.0, 493.88], stepMs: 2400, wave: 'sine' },
+  { id: 1, name: '02 / Glass Rain', notes: [293.66, 349.23, 440.0, 523.25, 659.25], stepMs: 1900, wave: 'triangle' },
+  { id: 2, name: '03 / Velvet Horizon', notes: [174.61, 220.0, 261.63, 329.63, 392.0], stepMs: 2700, wave: 'sine' },
+  { id: 3, name: '04 / Kyoto Mist', notes: [261.63, 293.66, 311.13, 392.0, 415.3], stepMs: 2100, wave: 'sine' },
+  { id: 4, name: '05 / Deep Orbit', notes: [130.81, 196.0, 246.94, 293.66, 392.0], stepMs: 3000, wave: 'triangle' },
+  { id: 5, name: '06 / Afterglow', notes: [196.0, 246.94, 293.66, 369.99, 440.0], stepMs: 2300, wave: 'sine' },
+  { id: 6, name: '07 / Still Water', notes: [261.63, 329.63, 392.0, 493.88, 587.33], stepMs: 2600, wave: 'sine' },
+];
+
 interface PortfolioContextValue {
   theme: 'dark' | 'light';
   toggleTheme: () => void;
   setTheme: (t: 'dark' | 'light') => void;
   soundOn: boolean;
   toggleSound: () => void;
+  trackIndex: number;
+  setTrack: (idx: number) => void;
   playClick: (freq?: number) => void;
   cloneOpen: boolean;
   setCloneOpen: (open: boolean) => void;
@@ -37,6 +57,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return saved === 'light' ? 'light' : 'dark';
   });
   const [soundOn, setSoundOn] = useState(false);
+  const [trackIndex, setTrackIndex] = useState(0);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [deckOpen, setDeckOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxData | null>(null);
@@ -49,6 +70,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const ambientGainRef = useRef<GainNode | null>(null);
+  const ambientStartedRef = useRef(false);
+  const melodyTimerRef = useRef<number | null>(null);
+  const trackIndexRef = useRef(0);
+  const soundOnRef = useRef(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -75,42 +100,115 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return audioCtxRef.current;
   }, []);
 
+  const initAmbientGraph = useCallback((ctx: AudioContext) => {
+    if (ambientStartedRef.current && ambientGainRef.current) return ambientGainRef.current;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0.0;
+
+    // Lush stereo-style reverb delay feedback network
+    const delayL = ctx.createDelay(2.0);
+    const delayR = ctx.createDelay(2.0);
+    delayL.delayTime.value = 0.42;
+    delayR.delayTime.value = 0.58;
+
+    const fbL = ctx.createGain();
+    const fbR = ctx.createGain();
+    fbL.gain.value = 0.52;
+    fbR.gain.value = 0.48;
+
+    const dampFilter = ctx.createBiquadFilter();
+    dampFilter.type = 'lowpass';
+    dampFilter.frequency.value = 1350;
+
+    delayL.connect(fbL);
+    fbL.connect(delayR);
+    delayR.connect(fbR);
+    fbR.connect(dampFilter);
+    dampFilter.connect(delayL);
+
+    delayL.connect(masterGain);
+    delayR.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    // Gentle melody note scheduler
+    let step = 0;
+    const scheduleNext = () => {
+      if (melodyTimerRef.current !== null) window.clearTimeout(melodyTimerRef.current);
+      const track = AMBIENT_TRACKS[trackIndexRef.current] || AMBIENT_TRACKS[0];
+      if (soundOnRef.current && ctx.state === 'running') {
+        const now = ctx.currentTime;
+        const freq = track.notes[step % track.notes.length];
+        step += 1;
+
+        const osc = ctx.createOscillator();
+        const noteGain = ctx.createGain();
+        osc.type = track.wave;
+        osc.frequency.setValueAtTime(freq, now);
+
+        // Slow, soft bell/pad envelope
+        noteGain.gain.setValueAtTime(0.0001, now);
+        noteGain.gain.exponentialRampToValueAtTime(0.14, now + 0.45);
+        noteGain.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
+
+        osc.connect(noteGain);
+        noteGain.connect(masterGain);
+        noteGain.connect(delayL);
+        osc.start(now);
+        osc.stop(now + 3.3);
+      }
+      melodyTimerRef.current = window.setTimeout(scheduleNext, track.stepMs);
+    };
+
+    ambientGainRef.current = masterGain;
+    ambientStartedRef.current = true;
+    scheduleNext();
+    return masterGain;
+  }, []);
+
   const toggleSound = useCallback(() => {
     setSoundOn((prev) => {
       const next = !prev;
+      soundOnRef.current = next;
       const ctx = ensureAudio();
       if (!ctx) return next;
+      const startAndRamp = () => {
+        const gain = initAmbientGraph(ctx);
+        const targetGain = next ? 0.38 : 0.0;
+        gain.gain.cancelScheduledValues(ctx.currentTime);
+        gain.gain.setTargetAtTime(targetGain, ctx.currentTime, next ? 0.35 : 0.2);
+      };
       if (ctx.state === 'suspended') {
-        void ctx.resume();
-      }
-      if (next) {
-        if (!ambientGainRef.current) {
-          const osc1 = ctx.createOscillator();
-          const osc2 = ctx.createOscillator();
-          const filter = ctx.createBiquadFilter();
-          const gain = ctx.createGain();
-          osc1.type = 'sine';
-          osc2.type = 'triangle';
-          osc1.frequency.value = 110;
-          osc2.frequency.value = 164.81;
-          filter.type = 'lowpass';
-          filter.frequency.value = 280;
-          gain.gain.value = 0.0;
-          osc1.connect(filter);
-          osc2.connect(filter);
-          filter.connect(gain);
-          gain.connect(ctx.destination);
-          osc1.start();
-          osc2.start();
-          ambientGainRef.current = gain;
-        }
-        ambientGainRef.current.gain.setTargetAtTime(0.025, ctx.currentTime, 0.3);
-      } else if (ambientGainRef.current) {
-        ambientGainRef.current.gain.setTargetAtTime(0.0, ctx.currentTime, 0.25);
+        void ctx.resume().then(startAndRamp).catch(() => {});
+      } else {
+        startAndRamp();
       }
       return next;
     });
-  }, [ensureAudio]);
+  }, [ensureAudio, initAmbientGraph]);
+
+  const setTrack = useCallback(
+    (idx: number) => {
+      const safe = ((idx % AMBIENT_TRACKS.length) + AMBIENT_TRACKS.length) % AMBIENT_TRACKS.length;
+      trackIndexRef.current = safe;
+      setTrackIndex(safe);
+      if (!soundOnRef.current) {
+        soundOnRef.current = true;
+        setSoundOn(true);
+        const ctx = ensureAudio();
+        if (ctx) {
+          const ramp = () => {
+            const gain = initAmbientGraph(ctx);
+            gain.gain.cancelScheduledValues(ctx.currentTime);
+            gain.gain.setTargetAtTime(0.38, ctx.currentTime, 0.35);
+          };
+          if (ctx.state === 'suspended') void ctx.resume().then(ramp).catch(() => {});
+          else ramp();
+        }
+      }
+    },
+    [ensureAudio, initAmbientGraph]
+  );
 
   const playClick = useCallback(
     (freq = 540) => {
@@ -171,9 +269,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return;
       }
 
-      if (e.code === 'Space' && !isTyping && !deckOpen && !lightbox && !resumeOpen) {
+      if (e.code === 'Space' && !isTyping && !deckOpen && !lightbox && !resumeOpen && !cloneOpen) {
         e.preventDefault();
-        setCloneOpen((prev) => !prev);
+        setCloneOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -188,6 +286,8 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setTheme,
         soundOn,
         toggleSound,
+        trackIndex,
+        setTrack,
         playClick,
         cloneOpen,
         setCloneOpen,

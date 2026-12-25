@@ -11,13 +11,13 @@ import {
   type EssayItem,
   type MentorGuideItem,
 } from '../data/portfolioData';
-import { usePortfolio } from '../context/PortfolioContext';
+import { usePortfolio, AMBIENT_TRACKS } from '../context/PortfolioContext';
 import { HeroWaveCanvas } from '../components/HeroWaveCanvas';
 import { ProjectCardVisual } from '../components/ProjectVisuals';
 import { FloatingCloneDock } from '../components/FloatingCloneDock';
 
 export const HomePage: React.FC = () => {
-  const { soundOn, toggleSound, setDeckOpen, setResumeOpen, toggleClone, playClick } =
+  const { soundOn, toggleSound, trackIndex, setTrack, setDeckOpen, setResumeOpen, toggleClone, playClick } =
     usePortfolio();
   const [showAllArchive, setShowAllArchive] = useState(false);
   const [activeEssay, setActiveEssay] = useState<EssayItem | null>(null);
@@ -74,17 +74,31 @@ export const HomePage: React.FC = () => {
 
         {/* Floating Top Utility Bar */}
         <div className="relative z-10 flex items-center justify-between px-5 pt-5 sm:px-8 sm:pt-7">
-          <button
-            type="button"
-            onClick={() => {
-              playClick(500);
-              toggleSound();
-            }}
-            className="font-mono text-[11px] tracking-[0.12em] text-zinc-300 transition-colors hover:text-white"
-            aria-pressed={soundOn}
-          >
-            [ {soundOn ? 'SOUND OFF' : 'SOUND ON'} ]
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                playClick(500);
+                toggleSound();
+              }}
+              className="font-mono text-[11px] tracking-[0.12em] text-zinc-300 transition-colors hover:text-white"
+              aria-pressed={soundOn}
+            >
+              [ {soundOn ? 'SOUND ON' : 'SOUND OFF'} ]
+            </button>
+            <select
+              aria-label="Select ambient melody"
+              value={trackIndex}
+              onChange={(e) => setTrack(Number(e.target.value))}
+              className="hidden sm:inline-block rounded border border-white/15 bg-black/50 px-2 py-1 font-mono text-[10px] tracking-[0.08em] text-zinc-300 focus:border-white/40 focus:outline-none"
+            >
+              {AMBIENT_TRACKS.map((t) => (
+                <option key={t.id} value={t.id} className="bg-[#090A0D] text-white">
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="flex items-center gap-4 sm:gap-6">
             <button
