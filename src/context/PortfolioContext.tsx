@@ -24,6 +24,50 @@ export const AMBIENT_TRACKS: AmbientTrack[] = [
   { id: 6, name: '07 / Still Water', notes: [261.63, 329.63, 392.0, 493.88, 587.33], stepMs: 2600, wave: 'sine' },
 ];
 
+const INTRO_FACTS = [
+  'Fun fact: Tyagi cleared CBSE Math in two months just to unlock AI engineering—most people take two months just to pick a VS Code theme.',
+  'Fun fact: the first computer bug was literally a moth stuck in a relay in 1947. Tyagi prefers debugging fewer moths and more RAG pipelines.',
+  'Fun fact: an O(n log n) sort on one million items takes around twenty million ops; O(n squared) takes a trillion. Big-O is basically self-defense.',
+  'Fun fact: Guava exists because Tyagi got tired of paying LLM token rent for files an AST parser can trim for zero cost.',
+  'Fun fact: AudioTruth was inspired while teaching kids about sound waves—proving explaining basics out loud catches what benchmarks miss.',
+  'Fun fact: a human blinks roughly fifteen times a minute. Even chrome clones try to keep up.',
+];
+
+export function buildIntroMonologue(): string {
+  const fact = INTRO_FACTS[Math.floor(Math.random() * INTRO_FACTS.length)];
+  return `This is Tyagi's clone—built from her code, her stack, and a calm amount of caffeine. I can walk you through her projects like AudioTruth or DocuQuery, break down her DSA and AI fundamentals, answer in English, Hindi, or Hinglish, and handle interruptions without taking it personally. ${fact} Ask away.`;
+}
+
+function speakIntroSynchronously(text: string): SpeechSynthesisUtterance | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const voices = window.speechSynthesis.getVoices();
+    const isNotFemale = (name: string) =>
+      !/zira|aria|jenny|neerja|swara|heera|samantha|victoria|karen|susan|hazel|catherine|kalpana|lekha|female|^google us english$/i.test(
+        name
+      );
+    const maleVoice =
+      voices.find(
+        (v) =>
+          /google uk english male|microsoft david|microsoft mark|microsoft george|microsoft ravi|microsoft prabhat|rishi|daniel|alex|fred|male/i.test(
+            v.name
+          ) && isNotFemale(v.name)
+      ) ||
+      voices.find((v) => /^en/i.test(v.lang) && isNotFemale(v.name)) ||
+      voices.find((v) => /^en/i.test(v.lang));
+    if (maleVoice) utter.voice = maleVoice;
+    utter.lang = 'en-GB';
+    utter.rate = 0.9;
+    utter.pitch = 0.72;
+    window.speechSynthesis.speak(utter);
+    return utter;
+  } catch {
+    return null;
+  }
+}
+
 interface PortfolioContextValue {
   theme: 'dark' | 'light';
   toggleTheme: () => void;
@@ -36,6 +80,7 @@ interface PortfolioContextValue {
   cloneOpen: boolean;
   setCloneOpen: (open: boolean) => void;
   toggleClone: () => void;
+  pendingIntro: string;
   deckOpen: boolean;
   setDeckOpen: (open: boolean) => void;
   lightbox: LightboxData | null;
@@ -59,6 +104,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [soundOn, setSoundOn] = useState(false);
   const [trackIndex, setTrackIndex] = useState(0);
   const [cloneOpen, setCloneOpen] = useState(false);
+  const [pendingIntro, setPendingIntro] = useState('');
   const [deckOpen, setDeckOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxData | null>(null);
   const [resumeOpen, setResumeOpen] = useState(false);
@@ -233,8 +279,29 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [soundOn, ensureAudio]
   );
 
+  const openCloneNow = useCallback(() => {
+    const intro = buildIntroMonologue();
+    setPendingIntro(intro);
+    // Fire speech SYNCHRONOUSLY inside the user click / Space keydown gesture!
+    speakIntroSynchronously(intro);
+    setCloneOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const toggleClone = useCallback(() => {
-    setCloneOpen((prev) => !prev);
+    setCloneOpen((prev) => {
+      if (!prev) {
+        const intro = buildIntroMonologue();
+        setPendingIntro(intro);
+        speakIntroSynchronously(intro);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      return false;
+    });
   }, []);
 
   const openLightbox = useCallback((data: LightboxData) => setLightbox(data), []);
@@ -271,12 +338,12 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       if (e.code === 'Space' && !isTyping && !deckOpen && !lightbox && !resumeOpen && !cloneOpen) {
         e.preventDefault();
-        setCloneOpen(true);
+        openCloneNow();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cloneOpen, deckOpen, lightbox, resumeOpen, mobileMenuOpen]);
+  }, [cloneOpen, deckOpen, lightbox, resumeOpen, mobileMenuOpen, openCloneNow]);
 
   return (
     <PortfolioContext.Provider
@@ -292,6 +359,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         cloneOpen,
         setCloneOpen,
         toggleClone,
+        pendingIntro,
         deckOpen,
         setDeckOpen,
         lightbox,

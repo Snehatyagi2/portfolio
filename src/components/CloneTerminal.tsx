@@ -93,7 +93,7 @@ interface BrowserSpeechRecognitionEvent {
 
 export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const navigate = useNavigate();
-  const { setCloneOpen, setResumeOpen, setDeckOpen, soundOn, toggleSound, playClick } =
+  const { setCloneOpen, setResumeOpen, setDeckOpen, soundOn, toggleSound, playClick, pendingIntro } =
     usePortfolio();
 
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -108,7 +108,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   });
   const [ragCount, setRagCount] = useState(0);
   const [walkthroughTarget, setWalkthroughTarget] = useState<ProjectWalkthroughTarget | null>(null);
-  const introTextRef = useRef<string>(buildIntroMonologue());
+  const introTextRef = useRef<string>(pendingIntro || buildIntroMonologue());
   const [fullText, setFullText] = useState(introTextRef.current);
   const [displayedText, setDisplayedText] = useState('');
   const [input, setInput] = useState('');
@@ -773,8 +773,23 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     inputRef.current?.focus();
     if (!introSpokenRef.current) {
       introSpokenRef.current = true;
+      lastSpokenTextRef.current = introTextRef.current;
       setStatus('SPEAKING');
-      void speak(introTextRef.current, 'english', undefined, true);
+      // If opened via Space/click, speech already started synchronously inside the gesture handler!
+      // If opened without active speech, trigger fallback immediately.
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+        void speak(introTextRef.current, 'english', undefined, true);
+      } else {
+        // Watch for the gesture-started utterance to end so lip/head animation stops cleanly
+        const pollId = window.setInterval(() => {
+          if (typeof window === 'undefined' || !('speechSynthesis' in window) || (!window.speechSynthesis.speaking && !window.speechSynthesis.pending)) {
+            window.clearInterval(pollId);
+            if (statusRef.current === 'SPEAKING') {
+              resumeRecAfterSpeaking();
+            }
+          }
+        }, 250);
+      }
     }
     return () => {
       stopContinuousMic();
