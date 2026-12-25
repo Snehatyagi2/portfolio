@@ -323,7 +323,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
   const transcribeWithSarvam = useCallback(async (audioBlob: Blob): Promise<string | null> => {
     const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
-    if (!sarvamKey || audioBlob.size < 1800) return null;
+    if (!sarvamKey || audioBlob.size < 600) return null;
     try {
       const form = new FormData();
       const ext = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
@@ -340,7 +340,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         body: form,
       });
       if (!res.ok) {
-        console.warn('Sarvam STT status:', res.status);
+        const errTxt = await res.text();
+        console.warn('Sarvam STT status:', res.status, errTxt.slice(0, 120));
+        setMicHint(`Sarvam STT error (${res.status}) — please try again.`);
         return null;
       }
       const data = await res.json();
@@ -348,6 +350,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       return transcript || null;
     } catch (err) {
       console.warn('Sarvam STT error:', err);
+      setMicHint('Could not reach Sarvam STT — check connection.');
       return null;
     }
   }, []);
@@ -399,6 +402,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
       vadCtxRef.current = ctx;
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
@@ -431,7 +437,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             isRecordingUtteranceRef.current = false;
             const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
             recChunksRef.current = [];
-            if (!micOnRef.current || blob.size < 1800) {
+            if (!micOnRef.current || blob.size < 600) {
               setInterimText('');
               return;
             }
@@ -439,10 +445,21 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
             setInterimText('Transcribing with Sarvam…');
             const text = await transcribeWithSarvam(blob);
             sttBusyRef.current = false;
-            setInterimText('');
-            if (text && text.length >= 2 && !isEchoOfClone(text)) {
-              void askCloneRef.current(text);
+            if (!text) {
+              setInterimText('Didn’t catch that — try speaking slightly louder.');
+              window.setTimeout(() => {
+                if (micOnRef.current && !sttBusyRef.current && !isRecordingUtteranceRef.current) {
+                  setInterimText('');
+                }
+              }, 1800);
+              return;
             }
+            if (isEchoOfClone(text)) {
+              setInterimText('');
+              return;
+            }
+            setInterimText(`Heard: "${text}"`);
+            void askCloneRef.current(text);
           };
           mr.start();
           mediaRecRef.current = mr;
@@ -475,7 +492,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
 
         // Hardware-AEC-filtered human voice spike triggers instant barge-in while clone speaks
         if (statusRef.current === 'SPEAKING') {
-          if (rms > 0.11) {
+          if (rms > 0.08) {
             if (!loudSince) loudSince = now;
             else if (now - loudSince > 220) {
               loudSince = 0;
@@ -492,13 +509,14 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
           } else {
             loudSince = 0;
           }
-        } else if (useSarvamStt && statusRef.current === 'LISTENING') {
+        } else if (useSarvamStt && (statusRef.current === 'LISTENING' || statusRef.current === 'IDLE')) {
           if (!isRecordingUtteranceRef.current) {
-            if (rms > 0.045) {
+            if (rms > 0.018 && !sttBusyRef.current) {
+              setStatus('LISTENING');
               beginUtterance();
             }
           } else {
-            if (rms > 0.032) {
+            if (rms > 0.012) {
               silenceSince = 0;
             } else if (!silenceSince) {
               silenceSince = now;
@@ -618,7 +636,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
       if (!sarvamKey) return null;
 
-      const models = ['sarvam-105b-conversations', 'sarvam-105b'];
+      const models = ['sarvam-105b-conversations'];
       for (const model of models) {
         try {
           const res = await fetch(`${SARVAM_BASE}/v2/chat/completions`, {
