@@ -424,7 +424,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         utter.pitch = 0.72;
         utter.onend = () => resumeRecAfterSpeaking();
         utter.onerror = () => resumeRecAfterSpeaking();
+        window.speechSynthesis.resume();
         window.speechSynthesis.speak(utter);
+        window.speechSynthesis.resume();
       } catch {
         resumeRecAfterSpeaking();
       }
@@ -771,29 +773,40 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   const introSpokenRef = useRef(false);
   useEffect(() => {
     inputRef.current?.focus();
+    let pollId: number | null = null;
+
     if (!introSpokenRef.current) {
       introSpokenRef.current = true;
       lastSpokenTextRef.current = introTextRef.current;
       setStatus('SPEAKING');
-      // If opened via Space/click, speech already started synchronously inside the gesture handler!
-      // If opened without active speech, trigger fallback immediately.
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+      if (
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        !window.speechSynthesis.speaking &&
+        !window.speechSynthesis.pending
+      ) {
         void speak(introTextRef.current, 'english', undefined, true);
-      } else {
-        // Watch for the gesture-started utterance to end so lip/head animation stops cleanly
-        const pollId = window.setInterval(() => {
-          if (typeof window === 'undefined' || !('speechSynthesis' in window) || (!window.speechSynthesis.speaking && !window.speechSynthesis.pending)) {
-            window.clearInterval(pollId);
-            if (statusRef.current === 'SPEAKING') {
-              resumeRecAfterSpeaking();
-            }
-          }
-        }, 250);
       }
+      pollId = window.setInterval(() => {
+        if (
+          typeof window === 'undefined' ||
+          !('speechSynthesis' in window) ||
+          (!window.speechSynthesis.speaking && !window.speechSynthesis.pending)
+        ) {
+          if (pollId !== null) window.clearInterval(pollId);
+          if (statusRef.current === 'SPEAKING') {
+            resumeRecAfterSpeaking();
+          }
+        }
+      }, 300);
     }
+
     return () => {
+      if (pollId !== null) window.clearInterval(pollId);
       stopContinuousMic();
-      stopAllAudio();
+      // Do NOT call stopAllAudio() here — React 18 StrictMode double-mounts in dev
+      // and would instantly cancel the intro speech started on click / Space!
+      // Speech is cancelled cleanly inside PortfolioContext when cloneOpen becomes false.
       if (abortControllerRef.current) abortControllerRef.current.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -61,7 +61,9 @@ function speakIntroSynchronously(text: string): SpeechSynthesisUtterance | null 
     utter.lang = 'en-GB';
     utter.rate = 0.9;
     utter.pitch = 0.72;
+    window.speechSynthesis.resume();
     window.speechSynthesis.speak(utter);
+    window.speechSynthesis.resume();
     return utter;
   } catch {
     return null;
@@ -103,7 +105,16 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   });
   const [soundOn, setSoundOn] = useState(false);
   const [trackIndex, setTrackIndex] = useState(0);
-  const [cloneOpen, setCloneOpen] = useState(false);
+  const [cloneOpen, setCloneOpenState] = useState(false);
+
+  const setCloneOpen = useCallback((open: boolean) => {
+    setCloneOpenState((prev) => {
+      if (prev && !open && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      return open;
+    });
+  }, []);
   const [pendingIntro, setPendingIntro] = useState('');
   const [deckOpen, setDeckOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxData | null>(null);
@@ -284,12 +295,12 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setPendingIntro(intro);
     // Fire speech SYNCHRONOUSLY inside the user click / Space keydown gesture!
     speakIntroSynchronously(intro);
-    setCloneOpen(true);
+    setCloneOpenState(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const toggleClone = useCallback(() => {
-    setCloneOpen((prev) => {
+    setCloneOpenState((prev) => {
       if (!prev) {
         const intro = buildIntroMonologue();
         setPendingIntro(intro);
