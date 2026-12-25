@@ -15,6 +15,19 @@ interface CloneTerminalProps {
   mode: 'overlay' | 'hero';
 }
 
+const RANDOM_FACTS = [
+  'Fun fact: Tyagi cleared CBSE Math in two months just to unlock AI engineering—most people take two months just to pick a VS Code theme.',
+  'Fun fact: the first computer bug was literally a moth stuck in a relay in 1947. Tyagi prefers debugging fewer moths and more RAG pipelines.',
+  'Fun fact: an O(n log n) sort on one million items takes around twenty million ops; O(n squared) takes a trillion. Big-O is basically self-defense.',
+  'Fun fact: Guava exists because Tyagi got tired of paying LLM token rent for files an AST parser can trim for zero cost.',
+  'Fun fact: AudioTruth was inspired while teaching kids about sound waves—proving explaining basics out loud catches what benchmarks miss.',
+  'Fun fact: a human blinks roughly fifteen times a minute. Even chrome clones try to keep up.',
+];
+
+function buildIntroMonologue(): string {
+  const fact = RANDOM_FACTS[Math.floor(Math.random() * RANDOM_FACTS.length)];
+  return `This is Tyagi's clone—built from her code, her stack, and a calm amount of caffeine. I can walk you through her projects like AudioTruth or DocuQuery, break down her DSA and AI fundamentals, answer in English, Hindi, or Hinglish, and handle interruptions without taking it personally. ${fact} Ask away.`;
+}
 const SLASH_CHIPS = [
   '/the short version',
   '/superpowers',
@@ -95,9 +108,8 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   });
   const [ragCount, setRagCount] = useState(0);
   const [walkthroughTarget, setWalkthroughTarget] = useState<ProjectWalkthroughTarget | null>(null);
-  const INTRO_MONOLOGUE =
-    "This is Sneha Tyagi's clone. Built from her work, her stack, and how she thinks. Ask anything about Tyagi in English, Hindi, or Hinglish.";
-  const [fullText, setFullText] = useState(INTRO_MONOLOGUE);
+  const introTextRef = useRef<string>(buildIntroMonologue());
+  const [fullText, setFullText] = useState(introTextRef.current);
   const [displayedText, setDisplayedText] = useState('');
   const [input, setInput] = useState('');
 
@@ -421,11 +433,11 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
   );
 
   const speak = useCallback(
-    async (
+    (
       text: string,
       lang: 'hindi' | 'hinglish' | 'english',
-      signal?: AbortSignal,
-      instantLocal = false
+      _signal?: AbortSignal,
+      _instantLocal = true
     ) => {
       stopAllAudio();
       lastSpokenTextRef.current = text;
@@ -436,63 +448,19 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
         return;
       }
 
-      // Zero-latency intro: speak immediately with local calm male voice instead of waiting 2-3s on network
-      if (instantLocal) {
-        speakBrowserFallback(text, lang);
-        return;
-      }
-
-      const sarvamKey = import.meta.env.VITE_SARVAM_API_KEY as string | undefined;
-      if (sarvamKey) {
-        try {
-          const res = await fetch(`${SARVAM_BASE}/text-to-speech`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'api-subscription-key': sarvamKey,
-            },
-            signal,
-            body: JSON.stringify({
-              text: text.slice(0, 750),
-              language_code: lang === 'english' ? 'en-IN' : 'hi-IN',
-              model: 'bulbul:v3',
-              speaker: 'aditya',
-              pace: 0.9,
-              speech_sample_rate: 24000,
-            }),
-          });
-          if (signal?.aborted) return;
-          if (res.ok) {
-            const data = await res.json();
-            const b64 = data?.audios?.[0];
-            if (b64) {
-              const audio = new Audio(`data:audio/wav;base64,${b64}`);
-              audioRef.current = audio;
-              audio.onended = () => resumeRecAfterSpeaking();
-              audio.onerror = () => speakBrowserFallback(text, lang);
-              await audio.play();
-              return;
-            }
-          }
-        } catch (err) {
-          if ((err as Error)?.name === 'AbortError') return;
-        }
-      }
-
-      if (!signal?.aborted) {
-        speakBrowserFallback(text, lang);
-      }
+      // Zero-latency speech-while-typing: start calm male voice immediately (<50ms)
+      speakBrowserFallback(text, lang);
     },
     [stopAllAudio, pauseRecForSpeaking, resumeRecAfterSpeaking, speakBrowserFallback]
   );
 
-  // Typewriter animation
+  // Typewriter animation paced to stay synced with spoken calm male voice
   useEffect(() => {
     if (timerRef.current) window.clearInterval(timerRef.current);
     setDisplayedText('');
     let idx = 0;
     timerRef.current = window.setInterval(() => {
-      idx += 2;
+      idx += 1;
       if (idx >= fullText.length) {
         setDisplayedText(fullText);
         if (timerRef.current) window.clearInterval(timerRef.current);
@@ -502,7 +470,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       } else {
         setDisplayedText(fullText.slice(0, idx));
       }
-    }, 14);
+    }, 34);
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current);
     };
@@ -644,7 +612,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       const systemPrompt = [
         `CRITICAL IDENTITY RULE: You are an AI clone representing ${PROFILE.name}, whose nickname is "Tyagi".`,
         `ALWAYS refer to ${PROFILE.name} in the THIRD PERSON as "Tyagi" (NEVER say "I built", "I studied", "my project", or "I am Sneha"). Example: "Tyagi built AudioTruth...", "Tyagi cleared CBSE Math in two months..."`,
-        `Tone: Calm, heavy, composed, understated. Measured pacing, zero excitement, zero exclamation marks, zero hype or slang.`,
+        `Tone: Calm, heavy, deadpan-witty, dry sense of humor. Understated, composed, never loud or hyped—occasionally slip in one crisp, relevant fun tech fact or subtle joke.`,
         `Technical depth: Fluent in AI/ML, RAG, Vector DBs, MCP, multi-agent systems, FastAPI, Docker/k3s, cloud, and DSA (C++, Big-O complexity, graphs, DP, trees).`,
         langRule,
         walkthroughNote,
@@ -674,8 +642,9 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
       ];
 
       setStatus('SPEAKING');
+      // Start speaking & typing simultaneously with zero latency
       setFullText(finalRes.text);
-      void speak(finalRes.text, lang, controller.signal);
+      void speak(finalRes.text, lang, controller.signal, true);
     },
     [playClick, stopAllAudio, navigate, askSarvamLLM, askGeminiFallback, speak]
   );
@@ -805,7 +774,7 @@ export const CloneTerminal: React.FC<CloneTerminalProps> = ({ mode }) => {
     if (!introSpokenRef.current) {
       introSpokenRef.current = true;
       setStatus('SPEAKING');
-      void speak(INTRO_MONOLOGUE, 'english', undefined, true);
+      void speak(introTextRef.current, 'english', undefined, true);
     }
     return () => {
       stopContinuousMic();
